@@ -1,0 +1,45 @@
+@tailwind base;
+@tailwind components;
+@tailwind utilities;
+
+:root {
+  --bg: #F1F5F9;
+  --text: #0f172a;
+}
+
+html, body {
+  @apply text-slate-900;
+  background: radial-gradient(1200px 600px at 10% 0%, #eef2ff 0%, #f8fafc 45%, #f1f5f9 100%), linear-gradient(180deg, #ffffff 0%, #f8fafc 100%);
+}
+
+/* Gentle slide-in animation utility for entrances */
+@keyframes slideInUp {
+  0% { opacity: 0; transform: translateY(8px); }
+  100% { opacity: 1; transform: translateY(0); }
+}
+.animate-slide-in {
+  animation: slideInUp 320ms ease-out both;
+}
+
+/* Navbar highlight shimmer */
+.nav-shimmer {
+  position: absolute;
+  inset: 0;
+  transform: translateY(100%);
+  background: linear-gradient(180deg, rgba(255,255,255,0.15), transparent);
+  opacity: 0;
+  transition: transform 200ms ease, opacity 200ms ease;
+}
+.nav-link:hover .nav-shimmer,
+.nav-link:focus-visible .nav-shimmer {
+  transform: translateY(0);
+  opacity: 1;
+}
+
+.container {
+  @apply max-w-7xl mx-auto px-4;
+}
+
+.card {
+  @apply bg-white rounded-xl shadow-soft border border-slate-200;
+}

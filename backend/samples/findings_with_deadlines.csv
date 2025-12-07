@@ -1,0 +1,56 @@
+Finding Code,Directorate,PIC Name,Issue Title,Risk Level,Status,Finding Date,Deadline
+IA-2024-101,Finance,John Doe,Reconciliation discrepancy,High,Open,2024-01-05,2024-12-31
+IA-2024-102,Finance,Maya Sari,Expense policy exception,Medium,Closed,2024-02-16,2024-03-30
+IA-2024-103,Finance,Rio Nugroho,Suspected duplicate payments,Critical,Open,2024-03-28,2024-05-15
+IA-2024-104,Finance,Anita Anggraini,Delayed vendor onboarding,Medium,Closed,2024-04-09,2024-06-01
+IA-2024-105,Finance,Bram Santoso,Treasury segregation gap,High,Open,2024-05-21,2024-09-30
+IA-2024-106,Commercial,Jane Smith,Contract missing SLA,Medium,Closed,2024-01-18,2024-02-28
+IA-2024-107,Commercial,Yusuf Malik,Discount approval override,Low,Open,2024-02-25,2024-06-15
+IA-2024-108,Commercial,Lina Kurniawan,Customer credit review lapse,High,Open,2024-03-14,2024-08-10
+IA-2024-109,Commercial,Dedi Firman,Incomplete reseller due diligence,Critical,Open,2024-04-22,2024-07-05
+IA-2024-110,Commercial,Hasan Wijaya,Promotional spend tracking issue,Medium,Closed,2024-05-31,2024-07-20
+IA-2024-111,Operations,Siti Aminah,Asset register not updated,High,Open,2024-01-10,2024-05-30
+IA-2024-112,Operations,Hendra Saputra,Preventive maintenance backlog,Critical,Open,2024-02-12,2024-04-25
+IA-2024-113,Operations,Ratna Dewi,Warehouse safety signage gap,Medium,Closed,2024-03-03,2024-04-15
+IA-2024-114,Operations,Tono Prabowo,Production downtime reporting delay,High,Open,2024-04-18,2024-06-30
+IA-2024-115,Operations,Maria Lestari,Incident escalation misrouting,Medium,Closed,2024-05-27,2024-07-12
+IA-2024-116,HSSE,Adi Putra,Incident report incomplete,Critical,Open,2024-01-22,2024-03-05
+IA-2024-117,HSSE,Fajar Widodo,Emergency drill documentation gap,Medium,Closed,2024-02-19,2024-04-02
+IA-2024-118,HSSE,Silvia Hartono,Contractor PPE compliance issue,High,Open,2024-03-26,2024-06-18
+IA-2024-119,HSSE,Imam Rahman,Environmental monitoring lapse,Critical,Open,2024-04-08,2024-05-28
+IA-2024-120,HSSE,Laila Nuraini,Safety training attendance gaps,Medium,Closed,2024-05-16,2024-07-01
+IA-2024-121,IT,Rudi Prasetyo,Access review backlog,High,Open,2024-01-03,2024-04-10
+IA-2024-122,IT,Harun Setiawan,Legacy server patching delay,Medium,Closed,2024-02-11,2024-03-25
+IA-2024-123,IT,Sarah Wibisono,Privileged account misuse,Critical,Open,2024-03-07,2024-05-05
+IA-2024-124,IT,Donny Pahala,Disaster recovery test skipped,High,Open,2024-04-19,2024-09-15
+IA-2024-125,IT,Agus Saputro,Change management documentation gap,Medium,Closed,2024-05-28,2024-07-08
+IA-2024-126,Procurement,Wulan Hartati,Supplier performance scorecard gap,Medium,Closed,2024-01-24,2024-02-29
+IA-2024-127,Procurement,Samuel Dirgantara,Purchase order approval override,High,Open,2024-02-20,2024-05-31
+IA-2024-128,Procurement,Nabila Putri,Sole-source justification missing,Medium,Closed,2024-03-30,2024-05-20
+IA-2024-129,Procurement,Setyo Nugraha,Contract renewal tracking lapse,High,Open,2024-04-27,2024-08-01
+IA-2024-130,Procurement,Elisa Wati,Vendor onboarding documentation gap,Low,Closed,2024-05-23,2024-06-25
+IA-2024-131,Logistics,Arief Dharmawan,Transport route deviation alerts,Medium,Closed,2024-01-29,2024-03-12
+IA-2024-132,Logistics,Indra Saputra,Fleet GPS downtime,High,Open,2024-02-27,2024-05-22
+IA-2024-133,Logistics,Joko Pranoto,Cargo sealing procedure issue,Medium,Closed,2024-03-21,2024-04-30
+IA-2024-134,Logistics,Wahyu Firmansyah,Distribution hub temperature spikes,Critical,Open,2024-04-11,2024-06-02
+IA-2024-135,Logistics,Veronika Tan,Customs documentation lapse,High,Open,2024-05-19,2024-07-18
+IA-2024-136,HR,Nia Kartika,Background check exceptions,Medium,Closed,2024-01-12,2024-02-15
+IA-2024-137,HR,Rangga Mahendra,Overtime approval bypass,High,Open,2024-02-18,2024-04-28
+IA-2024-138,HR,Kezia Yulianti,Training completion tracking gap,Medium,Closed,2024-03-24,2024-05-03
+IA-2024-139,HR,Eko Santoso,Succession planning documentation,Critical,Open,2024-04-15,2024-08-25
+IA-2024-140,HR,Putri Maharani,Medical claim validation issue,High,Open,2024-05-26,2024-09-05
+IA-2024-141,Legal,Bayu Satrio,Contract clause non-compliance,High,Open,2024-01-08,2024-04-05
+IA-2024-142,Legal,Dian Pramana,Litigation tracker updates delayed,Medium,Closed,2024-02-22,2024-03-31
+IA-2024-143,Legal,Farah Khairunnisa,Regulatory filing oversight,Critical,Open,2024-03-11,2024-04-29
+IA-2024-144,Legal,Hana Salsabila,Intellectual property audit gap,High,Open,2024-04-24,2024-07-09
+IA-2024-145,Legal,Adrian Wibowo,Contract archive digitization delay,Medium,Closed,2024-05-29,2024-08-12
+IA-2024-146,Marketing,Dewi Anggraini,Brand guideline deviations,Medium,Closed,2024-01-17,2024-03-05
+IA-2024-147,Marketing,Oscar Julianto,Campaign approval bottleneck,High,Open,2024-02-26,2024-05-18
+IA-2024-148,Marketing,Rina Wulandari,Social media risk monitoring gap,Medium,Closed,2024-03-29,2024-04-26
+IA-2024-149,Marketing,Andi Gunawan,Agency contract compliance,Critical,Open,2024-04-16,2024-06-21
+IA-2024-150,Marketing,Selvi Paramita,Event sponsorship documentation,Low,Closed,2024-05-30,2024-07-04
+IA-2024-151,Engineering,Bimo Pratama,Project milestone slippage,High,Open,2024-01-02,2024-06-10
+IA-2024-152,Engineering,Anwar Yusuf,Design review sign-off delay,Medium,Closed,2024-02-14,2024-04-04
+IA-2024-153,Engineering,Yohana Gracia,Quality assurance deviation,Critical,Open,2024-03-25,2024-05-30
+IA-2024-154,Engineering,Erlangga Putra,Material certification gap,High,Open,2024-04-20,2024-07-27
+IA-2024-155,Engineering,Clara Siregar,Test protocol documentation,Medium,Closed,2024-05-25,2024-08-05

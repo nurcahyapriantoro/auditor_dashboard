@@ -1,0 +1,35 @@
+# Environment files
+.env
+*.env
+
+# Editor files
+.vscode/
+.idea/
+
+# Python caches and build artifacts
+__pycache__/
+*.py[cod]
+*.pyo
+*.pyd
+*.so
+*.egg-info/
+*.egg
+*.log
+
+# Virtual environments
+.venv/
+venv/
+env/
+
+# Node.js artifacts
+frontend/node_modules/
+frontend/.next/
+frontend/out/
+frontend/.turbo/
+frontend/.swc/
+frontend/.vercel/
+frontend/dist/
+
+# OS-specific files
+.DS_Store
+Thumbs.db
