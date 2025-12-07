@@ -30,6 +30,11 @@ frontend/.swc/
 frontend/.vercel/
 frontend/dist/
 
+# Documentation drafts
+/*.md
+/update*.md
+!/README.md
+
 # OS-specific files
 .DS_Store
 Thumbs.db
