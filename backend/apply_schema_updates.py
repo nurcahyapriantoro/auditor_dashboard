@@ -1,3 +1,5 @@
+from datetime import date, datetime
+
 from sqlalchemy import text
 
 from app.database import engine, Base
@@ -18,6 +20,18 @@ def _column_exists(connection, table: str, column: str) -> bool:
         {"table_name": table, "column_name": column},
     ).scalar()
     return bool(result)
+
+
+def _determine_quarter_cutoff(reference_date: date) -> date:
+    month = reference_date.month
+    year = reference_date.year
+    if month <= 3:
+        return date(year - 1, 12, 31)
+    if month <= 6:
+        return date(year, 3, 31)
+    if month <= 9:
+        return date(year, 6, 30)
+    return date(year, 9, 30)
 
 
 def run():
@@ -65,6 +79,10 @@ def run():
         """
         ALTER TABLE audit_findings
         ADD COLUMN IF NOT EXISTS deadline_date DATE NULL AFTER finding_date
+        """,
+        """
+        ALTER TABLE audit_findings
+        ADD COLUMN IF NOT EXISTS remaining_days INT NULL AFTER deadline_date
         """,
         """
         ALTER TABLE audit_findings
@@ -117,6 +135,24 @@ def run():
                 connection.execute(text(stmt))
             except Exception as exc:  # pragma: no cover - safe guard for idempotency
                 print(f"  Skipped statement due to error: {exc}")
+
+        cutoff = _determine_quarter_cutoff(datetime.utcnow().date())
+        try:
+            connection.execute(
+                text(
+                    """
+                    UPDATE audit_findings
+                    SET remaining_days = CASE
+                        WHEN deadline_date IS NULL THEN NULL
+                        ELSE DATEDIFF(deadline_date, :cutoff)
+                    END
+                    """
+                ),
+                {"cutoff": cutoff},
+            )
+            print("  Remaining days recalculated using current quarter cutoff.")
+        except Exception as exc:  # pragma: no cover - safe guard for idempotency
+            print(f"  Skipped remaining_days recalculation due to error: {exc}")
 
     print("Schema update completed.")
 if __name__ == "__main__":

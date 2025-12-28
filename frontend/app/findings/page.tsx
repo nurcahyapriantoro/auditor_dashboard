@@ -123,8 +123,8 @@ export default function FindingsPage() {
   return (
     <div className="space-y-6">
       <HeaderBar />
-      <div className="container mx-auto px-4 md:px-6 space-y-6">
-        <div className="grid gap-6 lg:grid-cols-[minmax(0,1.1fr)_minmax(0,0.9fr)]">
+      <div className="wide-container px-4 md:px-6 space-y-6">
+        <div className="grid gap-6 lg:grid-cols-[minmax(0,1.1fr)_minmax(0,0.9fr)] xl:grid-cols-[minmax(0,1.2fr)_minmax(0,0.8fr)]">
           <Card className="p-6 space-y-4 animate-slide-in">
             <div className="flex items-center justify-between gap-4 flex-wrap">
               <div>

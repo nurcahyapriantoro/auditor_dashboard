@@ -12,6 +12,7 @@ import {
   Bell,
   Loader2,
 } from 'lucide-react';
+import { formatDirectorateLabel } from '../lib/directorate';
 
 const formatDate = (value?: string | null) => {
   if (!value) return '-';
@@ -44,6 +45,7 @@ interface FindingItem {
   status: FindingStatus;
   finding_date: string;
   deadline_date?: string | null;
+  remaining_days?: number | null;
   aging_days?: number | null;
   description?: string | null;
   pic_name?: string | null;
@@ -155,6 +157,18 @@ export default function FindingsTable({
     error: 'text-red-600',
   };
 
+  const normalizeRemainingDays = (value: unknown): number | null => {
+    if (typeof value === 'number' && Number.isFinite(value)) return value;
+    if (typeof value === 'bigint') return Number(value);
+    if (typeof value === 'string') {
+      const trimmed = value.trim();
+      if (!trimmed.length) return null;
+      const parsed = Number(trimmed);
+      return Number.isFinite(parsed) ? parsed : null;
+    }
+    return null;
+  };
+
   const formatChangeValue = (value: unknown) => {
     if (value === null || value === undefined) return 'None';
     if (typeof value === 'string') return value || 'None';
@@ -233,6 +247,7 @@ export default function FindingsTable({
         ? json.items.map((item: any) => ({
             ...item,
             deadline_date: item.deadline_date ?? null,
+            remaining_days: normalizeRemainingDays(item.remaining_days),
           }))
         : [];
       setItems(normalized);
@@ -305,6 +320,7 @@ export default function FindingsTable({
       'Risk Level',
       'Status',
       'Deadline',
+      'Remaining Days',
       'Aging Days',
     ];
     const rows = items.map((item) => [
@@ -318,6 +334,7 @@ export default function FindingsTable({
       item.risk_level,
       item.status,
       item.deadline_date ?? '',
+      item.remaining_days ?? '',
       item.aging_days ?? '',
     ]);
     const csvContent = [headers, ...rows]
@@ -342,7 +359,7 @@ export default function FindingsTable({
       .map((item) => `
         <tr>
           <td>${item.finding_code}</td>
-          <td>${item.directorate}</td>
+          <td>${formatDirectorateLabel(item.directorate)}</td>
           <td>${resolvePicName(item)}</td>
           <td>${item.issue_title}</td>
           <td>${fallbackText(item.assignment_name || item.assignment_period)}</td>
@@ -351,6 +368,7 @@ export default function FindingsTable({
           <td>${item.risk_level}</td>
           <td>${item.status}</td>
           <td>${formatDate(item.deadline_date ?? null)}</td>
+          <td style="text-align:center;">${item.remaining_days ?? ''}</td>
           <td style="text-align:center;">${item.aging_days ?? ''}</td>
         </tr>
       `)
@@ -383,6 +401,7 @@ export default function FindingsTable({
                 <th>Risk Level</th>
                 <th>Status</th>
                 <th>Deadline</th>
+                <th>Remaining (Days)</th>
                 <th>Aging (Days)</th>
               </tr>
             </thead>
@@ -501,6 +520,7 @@ export default function FindingsTable({
                 ...item,
                 ...updated,
                 deadline_date: updated.deadline_date ?? null,
+                remaining_days: normalizeRemainingDays(updated.remaining_days),
               }
             : item
         )
@@ -511,6 +531,7 @@ export default function FindingsTable({
               ...current,
               ...updated,
               deadline_date: updated.deadline_date ?? null,
+              remaining_days: normalizeRemainingDays(updated.remaining_days),
             }
           : current
       );
@@ -529,7 +550,7 @@ export default function FindingsTable({
 
 
   return (
-    <div className="card p-6 space-y-4 animate-slide-in">
+    <div className="card w-full overflow-x-auto p-6 space-y-4 animate-slide-in">
       {actionMessage && (
         <div
           className={`rounded-2xl px-4 py-2 text-sm ${
@@ -608,8 +629,8 @@ export default function FindingsTable({
           </div>
         )}
       </div>
-      <div className="overflow-hidden border border-slate-200/60 rounded-2xl shadow-sm">
-        <table className="min-w-full text-sm">
+      <div className="w-full overflow-auto border border-slate-200/60 rounded-2xl shadow-sm">
+        <table className="w-full min-w-[1100px] text-sm">
           <thead className="bg-brand-gray/60 text-brand-navy">
             <tr className="text-left">
               <th className="px-4 py-3">ID & Risk</th>
@@ -620,6 +641,7 @@ export default function FindingsTable({
               <th className="px-4 py-3">Origin</th>
               <th className="px-4 py-3">Company</th>
               <th className="px-4 py-3">Deadline</th>
+              <th className="px-4 py-3">Remaining (Days)</th>
               <th className="px-4 py-3">Aging (Days)</th>
               <th className="px-4 py-3">Status</th>
               <th className="px-4 py-3 text-right">Actions</th>
@@ -628,7 +650,7 @@ export default function FindingsTable({
           <tbody className="bg-white">
             {loading && (
               <tr>
-                <td className="px-4 py-3" colSpan={11}><Skeleton className="h-6 w-full" /></td>
+                <td className="px-4 py-3" colSpan={12}><Skeleton className="h-6 w-full" /></td>
               </tr>
             )}
             {!loading && items.map((it) => {
@@ -640,6 +662,8 @@ export default function FindingsTable({
               const isDeadlinePast = Boolean(deadlineDate) && deadlineDate.getTime() < Date.now() && it.status !== 'Closed';
               const deadlineClasses = isDeadlinePast ? 'text-red-600 font-semibold' : 'text-slate-700';
               const picLabel = resolvePicName(it);
+              const remainingValue = typeof it.remaining_days === 'number' ? it.remaining_days : null;
+              const remainingClasses = remainingValue != null && remainingValue < 0 ? 'text-red-600 font-semibold' : 'text-slate-700';
               return (
                 <tr
                   key={it.finding_code}
@@ -652,13 +676,14 @@ export default function FindingsTable({
                       <RiskBadge risk={it.risk_level} />
                     </div>
                   </td>
-                  <td className="px-4 py-3 text-slate-700">{fallbackText(it.directorate)}</td>
+                  <td className="px-4 py-3 text-slate-700">{formatDirectorateLabel(it.directorate)}</td>
                   <td className="px-4 py-3 text-slate-700">{picLabel}</td>
                   <td className="px-4 py-3 text-slate-700">{it.issue_title}</td>
                   <td className="px-4 py-3 text-slate-700">{fallbackText(it.assignment_name || it.assignment_period)}</td>
                   <td className="px-4 py-3 text-slate-700">{fallbackText(it.origin)}</td>
                   <td className="px-4 py-3 text-slate-700">{fallbackText(it.company)}</td>
                   <td className={`px-4 py-3 ${deadlineClasses}`}>{deadlineLabel}</td>
+                  <td className={`px-4 py-3 text-center ${remainingClasses}`}>{remainingValue ?? '-'}</td>
                   <td className={`px-4 py-3 text-center ${agingClasses}`}>{aging ?? '-'}</td>
                   <td className="px-4 py-3">
                     <StatusBadge status={it.status} />
@@ -718,7 +743,7 @@ export default function FindingsTable({
                   <div className="grid grid-cols-1 gap-3 text-sm text-slate-700 sm:grid-cols-2">
                     <div className="bg-brand-gray/60 rounded-2xl p-3">
                       <h5 className="text-xs uppercase tracking-wide text-slate-500">Directorate</h5>
-                      <p className="font-semibold text-brand-navy">{fallbackText(activeItem.directorate)}</p>
+                      <p className="font-semibold text-brand-navy">{formatDirectorateLabel(activeItem.directorate)}</p>
                     </div>
                     <div className="bg-brand-gray/60 rounded-2xl p-3">
                       <h5 className="text-xs uppercase tracking-wide text-slate-500">Risk Level</h5>
@@ -732,6 +757,12 @@ export default function FindingsTable({
                       <h5 className="text-xs uppercase tracking-wide text-slate-500">Deadline</h5>
                       <p className={`font-semibold ${activeItem.deadline_date && new Date(activeItem.deadline_date).getTime() < Date.now() && activeItem.status !== 'Closed' ? 'text-brand-red' : 'text-brand-navy'}`}>
                         {formatDate(activeItem.deadline_date ?? null)}
+                      </p>
+                    </div>
+                    <div className="bg-brand-gray/60 rounded-2xl p-3">
+                      <h5 className="text-xs uppercase tracking-wide text-slate-500">Remaining Days</h5>
+                      <p className={`font-semibold ${typeof activeItem.remaining_days === 'number' && activeItem.remaining_days < 0 ? 'text-brand-red' : 'text-brand-navy'}`}>
+                        {typeof activeItem.remaining_days === 'number' ? activeItem.remaining_days : '-'}
                       </p>
                     </div>
                     <div className="bg-brand-gray/60 rounded-2xl p-3">

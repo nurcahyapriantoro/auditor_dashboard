@@ -19,6 +19,7 @@ import {
   Area,
 } from 'recharts';
 import Card from "./ui/Card";
+import { formatDirectorateLabel } from "../lib/directorate";
 
 type DirectorateDatum = {
   name: string;
@@ -144,18 +145,7 @@ export function DirectorateBar({ data }: { data: DirectorateDatum[] }) {
   sorted.forEach((entry, idx) => {
     colorMap.set(entry.name, COLOR_POOL[idx % COLOR_POOL.length]);
   });
-
-  const renderNameLabel = (props: any) => {
-    const { x, y, height, value } = props;
-    if (typeof x !== 'number' || typeof y !== 'number' || typeof height !== 'number') return null;
-    const textY = y + height / 2 + 5;
-    const textX = x - 10;
-    return (
-      <text x={textX} y={textY} textAnchor="end" fill="#1E293B" fontSize={12} fontWeight={600}>
-        {value}
-      </text>
-    );
-  };
+  const enriched = sorted.map((entry) => ({ ...entry, displayName: formatDirectorateLabel(entry.name) }));
 
   if (!hasData) {
     return (
@@ -184,21 +174,36 @@ export function DirectorateBar({ data }: { data: DirectorateDatum[] }) {
       </div>
       <div className="relative h-64 px-2 pb-4">
         <ResponsiveContainer>
-          <BarChart data={sorted} layout="vertical" barSize={26}>
+          <BarChart data={enriched} layout="vertical" barSize={26} margin={{ top: 10, right: 24, bottom: 30, left: 90 }}>
             <CartesianGrid strokeDasharray="3 3" stroke="#E2E8F0" horizontal={false} />
-            <XAxis type="number" hide />
-            <YAxis type="category" dataKey="name" width={0} tick={false} tickLine={false} axisLine={false} />
+            <XAxis
+              type="number"
+              tick={{ fill: '#94A3B8', fontSize: 11 }}
+              tickLine={false}
+              axisLine={{ stroke: '#CBD5F5' }}
+              label={{ value: 'Avg Aging (days)', position: 'insideBottomRight', offset: -10, style: { fill: '#0A2A66', fontSize: 12, fontWeight: 600 } }}
+            />
+            <YAxis
+              type="category"
+              dataKey="displayName"
+              width={170}
+              tick={{ fill: '#0F172A', fontSize: 12, fontWeight: 600 }}
+              interval={0}
+              tickLine={false}
+              axisLine={false}
+              label={{ value: 'Directorate', angle: -90, position: 'insideLeft', offset: -35, style: { fill: '#0A2A66', fontSize: 12, fontWeight: 600 } }}
+            />
             <Tooltip
               formatter={(value: any) => [`${value} days`, 'Average aging']}
+              labelFormatter={(label) => (typeof label === 'string' ? label : '')}
               contentStyle={{ backgroundColor: '#0A2A66', borderRadius: 12, border: 'none', color: '#fff', boxShadow: '0 10px 30px rgba(10,42,102,0.25)' }}
               itemStyle={{ color: '#fff' }}
               cursor={{ fill: 'rgba(37, 99, 235, 0.08)' }}
             />
             <Bar dataKey="value" radius={[12, 12, 12, 12]}>
-              {sorted.map((entry, idx) => (
+              {enriched.map((entry, idx) => (
                 <Cell key={`bar-cell-${entry.name}`} fill={colorMap.get(entry.name) || COLOR_POOL[idx % COLOR_POOL.length]} />
               ))}
-              <LabelList dataKey="name" content={renderNameLabel} />
               <LabelList dataKey="value" position="right" formatter={(value: number) => `${value} days`} fill="#0A2A66" fontSize={12} offset={8} />
             </Bar>
           </BarChart>
@@ -207,7 +212,7 @@ export function DirectorateBar({ data }: { data: DirectorateDatum[] }) {
       <div className="relative px-6 pb-6">
         <p className="text-xs uppercase tracking-[0.25em] text-brand-navy/60">Top Directorates Snapshot</p>
         <ul className="mt-4 space-y-2 text-sm text-brand-navy">
-          {sorted.slice(0, 3).map((entry, idx) => (
+          {enriched.slice(0, 3).map((entry, idx) => (
             <li key={entry.name} className="flex flex-col gap-1 rounded-lg bg-brand-navy/5 px-3 py-2">
               <div className="flex items-center justify-between">
                 <span className="flex items-center gap-3">
@@ -215,7 +220,7 @@ export function DirectorateBar({ data }: { data: DirectorateDatum[] }) {
                     className="h-2.5 w-2.5 rounded-full"
                     style={{ backgroundColor: colorMap.get(entry.name) || COLOR_POOL[idx % COLOR_POOL.length] }}
                   />
-                  {entry.name}
+                  {entry.displayName}
                 </span>
                 <span className="font-semibold text-brand-navy/80">{entry.value} days</span>
               </div>
@@ -272,7 +277,7 @@ export function RiskDeadlineScatter({ data }: { data: RiskPoint[] }) {
           <span>{item.status}</span>
         </div>
         <h4 className="mt-2 text-base font-semibold">{item.finding_code}</h4>
-        {item.directorate && <p className="text-xs text-white/70">{item.directorate}</p>}
+        {item.directorate && <p className="text-xs text-white/70">{formatDirectorateLabel(item.directorate)}</p>}
         <dl className="mt-3 space-y-1 text-xs text-white/80">
           <div className="flex justify-between"><dt>Aging</dt><dd>{item.aging_days} days</dd></div>
           <div className="flex justify-between"><dt>Days Remaining</dt><dd>{item.days_remaining}</dd></div>

@@ -43,3 +43,7 @@ html, body {
 .card {
   @apply bg-white rounded-xl shadow-soft border border-slate-200;
 }
+
+.wide-container {
+  @apply w-full max-w-[1400px] mx-auto;
+}

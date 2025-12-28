@@ -48,7 +48,7 @@ export default function HeaderBar() {
   }, []);
 
   return (
-    <div className="mb-8">
+    <div className="mb-8 w-full px-3 sm:px-6 lg:px-10">
       <div className="relative overflow-hidden rounded-3xl bg-gradient-to-r from-brand-navy via-[#1B4DCF] to-brand-red p-6 text-white shadow-[0_20px_45px_rgba(10,42,102,0.25)] animate-slide-in">
         <div className="absolute inset-0 opacity-30 bg-[radial-gradient(circle_at_top,_#ffffff66,_transparent_60%)]" />
         <div className="absolute -right-12 -top-12 h-40 w-40 rounded-full bg-white/20 blur-2xl" />

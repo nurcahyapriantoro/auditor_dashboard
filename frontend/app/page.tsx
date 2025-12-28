@@ -25,7 +25,7 @@ export default async function DashboardPage() {
   return (
     <div className="space-y-6">
       <HeaderBar />
-      <div className="container mx-auto px-4 md:px-6 space-y-6">
+      <div className="w-full px-3 sm:px-6 lg:px-10 space-y-6">
         <DashboardInteractive />
       </div>
     </div>

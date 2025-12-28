@@ -3,6 +3,7 @@ import { useEffect, useMemo, useState } from 'react';
 import { AgingDonut, DirectorateBar, RiskDeadlineScatter, PicWorkloadChart, TrendsAreaChart, RootCauseBreakdown } from "./Charts";
 import Card from "./ui/Card";
 import Button from "./ui/Button";
+import { exportDashboardToExcel } from "../lib/exportDashboard";
 import { Flame, FileText, ClipboardList, CalendarClock } from "lucide-react";
 
 type DashboardStats = {
@@ -39,6 +40,7 @@ type RiskScatterPoint = {
   deadline_date?: string | null;
   aging_days: number;
   days_remaining: number;
+  assignment_name?: string | null;
 };
 
 type PicWorkloadDatum = {
@@ -78,6 +80,7 @@ export default function DashboardInteractive() {
   const [loading, setLoading] = useState<boolean>(false);
   const [analyticsError, setAnalyticsError] = useState<string | null>(null);
   const [analyticsLoading, setAnalyticsLoading] = useState<boolean>(false);
+  const [exporting, setExporting] = useState(false);
 
   const completionRate = useMemo(() => {
     const rate = Number(stats?.completion_rate ?? 0);
@@ -232,6 +235,7 @@ export default function DashboardInteractive() {
             deadline_date: item.deadline_date ?? null,
             aging_days: item.aging_days ?? 0,
             days_remaining: item.days_remaining ?? 0,
+            assignment_name: item.assignment_name ?? null,
           }))
         : [];
       setRiskDeadlineData(mappedRisk);
@@ -285,8 +289,37 @@ export default function DashboardInteractive() {
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
 
+  const handleExport = async () => {
+    if (exporting) return;
+    setExporting(true);
+    try {
+      exportDashboardToExcel({
+        stats,
+        filters: { startDate, endDate, status, directorate },
+        donutData,
+        directorateData,
+        riskDeadlineData,
+        picWorkloadData,
+        trendData,
+        rootCauseData,
+        overview: {
+          openTotal,
+          closedTotal,
+          dueSoonCount,
+          overdueCount,
+          overdueShare,
+          highRiskShare,
+        },
+      });
+    } catch (err) {
+      console.error("Failed to export dashboard", err);
+    } finally {
+      setExporting(false);
+    }
+  };
+
   return (
-    <div className="space-y-8">
+    <div className="w-full px-3 sm:px-6 lg:px-10 space-y-8">
       <section className="relative overflow-hidden rounded-3xl bg-gradient-to-br from-brand-navy via-brand-navy/90 to-brand-navy/60 text-white shadow-xl animate-slide-in">
         <div className="absolute inset-0 bg-[radial-gradient(circle_at_top,rgba(255,255,255,0.25),transparent_55%)]" />
         <div className="relative space-y-8 p-8">
@@ -335,6 +368,13 @@ export default function DashboardInteractive() {
                   }}
                 >
                   Reset
+                </Button>
+                <Button
+                  variant="secondary"
+                  onClick={handleExport}
+                  disabled={exporting}
+                >
+                  {exporting ? "Exporting..." : "Export Excel"}
                 </Button>
                 {error && <div className="text-sm text-red-600">{error}</div>}
                 {analyticsError && <div className="text-sm text-red-600">{analyticsError}</div>}

@@ -1,3 +1,34 @@
+from fastapi import FastAPI
+from fastapi.middleware.cors import CORSMiddleware
+
+from app.api.routes import router
+from app.database import Base, engine
+from app.db.setup import ensure_deadline_date_column, ensure_status_enum_values
+
+
+def create_app() -> FastAPI:
+    """Configure and return the FastAPI application instance."""
+
+    app = FastAPI(title="Audit Command Center (ACC) API", version="0.1.0")
+
+    app.add_middleware(
+        CORSMiddleware,
+        allow_origins=["*"],
+        allow_credentials=True,
+        allow_methods=["*"],
+        allow_headers=["*"],
+    )
+
+    app.include_router(router)
+    return app
+
+
+# Ensure tables and compatibility tweaks exist before the app serves requests.
+Base.metadata.create_all(bind=engine)
+ensure_deadline_date_column()
+ensure_status_enum_values()
+
+app = create_app()
 import io
 import json
 import re
@@ -32,6 +63,109 @@ except Exception:
 app = FastAPI(title="Audit Command Center (ACC) API", version="0.1.0")
 
 IDEAGEN_SHEET_NAME = "Ideagen Internal Audit export d"
+DIRECTORATE_KEYWORDS: dict[str, list[str]] = {
+    "Top Management": ["Direktur Utama"],
+    "Direktorat Manajemen Risiko": [
+        "Direktur Manajemen Risiko",
+        "VP Operational & Project Risk Management",
+        "VP Risk Strategy & Governance",
+    ],
+    "Direktorat Perencanaan Bisnis": [
+        "Direktur Perencanaan Bisnis",
+        "VP Strategic Planning & Investment Management",
+        "VP Business Development",
+        "VP Sustainability",
+    ],
+    "Direktorat Tanker Minyak Mentah & Minyak Bumi": [
+        "Direktur Tanker Minyak Mentah & Minyak Bumi",
+        "VP Crude & Dirty Petroleum Tanker",
+        "VP Clean Petroleum Tanker",
+        "VP Tanker Opt., Performance & Solution",
+        "Manager Claim & Post Fixture",
+        "Manager Bunker, Agency & Performance",
+    ],
+    "Direktorat Gas, Petrokimia & Bisnis Baru": [
+        "Direktur Gas, Petrokimia & Bisnis Baru",
+        "VP Gas",
+        "VP Petrochemical & New Business",
+        "VP Marine & Terminal Services",
+        "Manager Optimization, Performance & Solution",
+    ],
+    "Direktorat Armada": [
+        "Direktur Armada",
+        "VP Technical Fleet Management",
+        "Manager Fleet Technical Performance",
+        "Manager Fleet Financial Performance",
+        "VP Fleet Performance & Crewing Management",
+        "Manager Tanker & Offshore Project",
+        "Manager LPSQ",
+        "VP Fleet",
+    ],
+    "Direktorat Keuangan": [
+        "Direktur Keuangan",
+        "VP Controller",
+        "VP Financing, Tax, & Treasury",
+        "VP Policy & Risk Management",
+        "Manager Policy Development & Assurance",
+    ],
+    "Direktorat SDM & Penunjang Bisnis (Human Capital & Business Support)": [
+        "Direktur SDM & Penunjang Bisnis",
+        "VP Human Capital",
+        "Manager HC Operation",
+        "Manager HC Business Partner",
+        "Manager HC Strategic",
+        "Manager Organization & Culture Management",
+        "VP Procurement & Asset Management",
+        "Manager Procurement",
+        "Manager Asset Management",
+        "VP ICT",
+        "Manager ICT Business Solution",
+    ],
+    "Fungsi Korporat & Pendukung Lainnya": [
+        "Corporate Secretary",
+        "VP HSSE",
+        "Manager Shipping Safety Assurance & Crisis Management Planning",
+        "VP Legal Counsel",
+        "VP Digitalization & Buss. Transformation",
+        "Managing Director PIS APAC",
+    ],
+    "Entitas Anak Perusahaan": [
+        "PT Pertamina Energy Terminal",
+        "PT Pertamina Port & Logistics",
+        "PT Pertamina Marine Solution",
+    ],
+}
+
+_DIRECTORATE_KEYWORDS_LOWER: dict[str, list[str]] = {
+    group: [keyword.lower() for keyword in keywords]
+    for group, keywords in DIRECTORATE_KEYWORDS.items()
+}
+
+
+def _infer_directorate_from_pic(pic_value: Optional[str], existing_directorate: Optional[str]) -> str:
+    def _to_clean_string(value: Optional[str]) -> str:
+        if value is None:
+            return ""
+        try:
+            if pd.isna(value):
+                return ""
+        except TypeError:
+            pass
+        text = str(value).strip()
+        return text
+
+    pic_text = _to_clean_string(pic_value)
+    existing_text = _to_clean_string(existing_directorate)
+
+    if pic_text:
+        lowered_pic = pic_text.lower()
+        for group, keywords in _DIRECTORATE_KEYWORDS_LOWER.items():
+            for keyword in keywords:
+                if keyword and keyword in lowered_pic:
+                    return group
+    if existing_text:
+        return existing_text
+    return "Uncategorized"
 
 # Enable CORS (adjust origins as needed)
 app.add_middleware(
@@ -143,6 +277,18 @@ def _parse_iso_date_safe(value: Any) -> Optional[date]:
         except ValueError:
             return None
     return None
+
+
+def _determine_quarter_cutoff(reference_date: date) -> date:
+    month = reference_date.month
+    year = reference_date.year
+    if month <= 3:
+        return date(year - 1, 12, 31)
+    if month <= 6:
+        return date(year, 3, 31)
+    if month <= 9:
+        return date(year, 6, 30)
+    return date(year, 9, 30)
 
 
 def _clean_and_normalize_df(df: pd.DataFrame) -> pd.DataFrame:
@@ -295,6 +441,11 @@ def _clean_and_normalize_df(df: pd.DataFrame) -> pd.DataFrame:
             lambda v: pd.NA if pd.isna(v) else _strip_pic_code(v, allow_split=True)
         ).replace({"": pd.NA})
 
+    df["directorate"] = df.apply(
+        lambda row: _infer_directorate_from_pic(row.get("pic_name"), row.get("directorate")),
+        axis=1,
+    )
+
     # Convert date strings (day-first) to date objects
     def _parse_excel_date(series: pd.Series, column_name: str) -> pd.Series:
         parsed = pd.to_datetime(series, errors="coerce", dayfirst=True).dt.date
@@ -327,6 +478,7 @@ def _clean_and_normalize_df(df: pd.DataFrame) -> pd.DataFrame:
         raise ValueError("Invalid dates found in finding_date")
 
     today = datetime.utcnow().date()
+    cutoff_date = _determine_quarter_cutoff(today)
 
     def _calc_aging(val: Any) -> int:
         if val in (None, ""):
@@ -395,7 +547,7 @@ def _clean_and_normalize_df(df: pd.DataFrame) -> pd.DataFrame:
                 date_val = _valid_date(row.get(col_name))
                 if date_val:
                     candidate_dates.append(date_val)
-            pic_deadline = min(candidate_dates) if candidate_dates else None
+            pic_deadline = max(candidate_dates) if candidate_dates else None
             if pic_deadline:
                 deadlines.append(pic_deadline)
             details.append({
@@ -410,6 +562,7 @@ def _clean_and_normalize_df(df: pd.DataFrame) -> pd.DataFrame:
     aggregated_status = []
     serialized_details = []
     adjusted_aging = []
+    aggregated_remaining_days = []
 
     for idx, row in df.iterrows():
         details = pic_detail_records[idx]
@@ -421,8 +574,14 @@ def _clean_and_normalize_df(df: pd.DataFrame) -> pd.DataFrame:
                 if val:
                     baseline_candidates.append(val)
         baseline_candidates.extend(deadlines)
-        chosen_deadline = min(baseline_candidates) if baseline_candidates else None
+        # Use the latest available date from all deadline-related columns
+        chosen_deadline = max(baseline_candidates) if baseline_candidates else None
         aggregated_deadlines.append(chosen_deadline)
+        if chosen_deadline:
+            remaining_delta = (chosen_deadline - cutoff_date).days
+            aggregated_remaining_days.append(int(remaining_delta))
+        else:
+            aggregated_remaining_days.append(pd.NA)
 
         all_closed = bool(details) and all(detail["status"] == "Closed" for detail in details)
         current_status = row.get("status")
@@ -450,6 +609,7 @@ def _clean_and_normalize_df(df: pd.DataFrame) -> pd.DataFrame:
     df["status"] = aggregated_status
     df["pic_details"] = serialized_details
     df["aging_days"] = adjusted_aging
+    df["remaining_days"] = aggregated_remaining_days
 
     # Ensure required columns present
     required = ["finding_code", "directorate", "issue_title", "risk_level", "status", "finding_date"]
@@ -477,6 +637,7 @@ def _clean_and_normalize_df(df: pd.DataFrame) -> pd.DataFrame:
         "status",
         "finding_date",
         "deadline_date",
+        "remaining_days",
         "aging_days",
     ]
 
@@ -535,6 +696,21 @@ async def upload_audit_data(file: UploadFile = File(...), db: Session = Depends(
             if aging_val is None or (isinstance(aging_val, float) and pd.isna(aging_val)):
                 aging_val = 0
 
+            remaining_val = row.get("remaining_days")
+            remaining_days_value: Optional[int]
+            if remaining_val is None:
+                remaining_days_value = None
+            else:
+                try:
+                    if pd.isna(remaining_val):
+                        remaining_days_value = None
+                    else:
+                        remaining_days_value = int(remaining_val)
+                except TypeError:
+                    remaining_days_value = int(remaining_val)
+                except ValueError:
+                    remaining_days_value = None
+
             raw_pic_details = row.get("pic_details")
             pic_details_value = None
             if raw_pic_details is not None:
@@ -570,6 +746,7 @@ async def upload_audit_data(file: UploadFile = File(...), db: Session = Depends(
                 "finding_date": row["finding_date"],
                 "deadline_date": deadline_value,
                 "aging_days": int(aging_val),
+                "remaining_days": remaining_days_value,
             })
 
         # Single bulk upsert statement
@@ -592,6 +769,7 @@ async def upload_audit_data(file: UploadFile = File(...), db: Session = Depends(
             finding_date=stmt.inserted.finding_date,
             deadline_date=stmt.inserted.deadline_date,
             aging_days=stmt.inserted.aging_days,
+            remaining_days=stmt.inserted.remaining_days,
         )
         db.execute(upsert_stmt, rows)
         db.commit()
@@ -714,7 +892,7 @@ def get_findings_list(
         f"""
            SELECT id, finding_code, directorate, issue_title, description, pic_name, pic_details,
                origin, recommendation_category, issue_category, assignment_period, assignment_name,
-               company, `function`, risk_level, status, finding_date, deadline_date, aging_days
+               company, `function`, risk_level, status, finding_date, deadline_date, remaining_days, aging_days
         FROM audit_findings
         {where_sql}
         ORDER BY finding_date DESC
@@ -742,6 +920,7 @@ def get_findings_list(
             status=r["status"],
             finding_date=r["finding_date"],
             deadline_date=r.get("deadline_date"),
+            remaining_days=r.get("remaining_days"),
             aging_days=r.get("aging_days"),
         )
         for r in rows
@@ -1148,6 +1327,20 @@ def update_finding(
     if not changes:
         raise HTTPException(status_code=400, detail="No changes detected")
 
+    # Recalculate remaining days whenever data changes (deadline or quarter rules)
+    previous_remaining = getattr(finding, "remaining_days", None)
+    cutoff_for_update = _determine_quarter_cutoff(datetime.utcnow().date())
+    if finding.deadline_date:
+        new_remaining = (finding.deadline_date - cutoff_for_update).days
+    else:
+        new_remaining = None
+    finding.remaining_days = new_remaining
+    if previous_remaining != new_remaining:
+        changes["remaining_days"] = {
+            "old": previous_remaining,
+            "new": new_remaining,
+        }
+
     audit_entry = AuditFindingLog(
         finding_code=finding.finding_code,
         action="update_finding",
@@ -1200,6 +1393,7 @@ def update_finding(
         status=finding.status,
         finding_date=finding.finding_date,
         deadline_date=finding.deadline_date,
+        remaining_days=finding.remaining_days,
         aging_days=finding.aging_days,
     )
 

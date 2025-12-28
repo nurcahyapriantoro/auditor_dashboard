@@ -20,6 +20,7 @@ CREATE TABLE IF NOT EXISTS audit_findings (
     status ENUM('Open', 'Closed') NOT NULL DEFAULT 'Open',
     finding_date DATE NOT NULL,
     deadline_date DATE NULL,
+    remaining_days INT NULL,
     aging_days INT NOT NULL DEFAULT 0,
     created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
     updated_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP,

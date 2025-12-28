@@ -21,6 +21,7 @@ class AuditFindingBase(BaseModel):
     status: Literal['Open', 'Closed']
     finding_date: date
     deadline_date: Optional[date] = None
+    remaining_days: Optional[int] = None
 
 
 class AuditFindingItem(AuditFindingBase):

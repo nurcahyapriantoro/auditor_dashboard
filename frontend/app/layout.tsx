@@ -36,7 +36,7 @@ export default function RootLayout({ children }: { children: ReactNode }) {
             </div>
           </div>
         </header>
-        <main className="container py-8">{children}</main>
+        <main className="w-full px-3 sm:px-6 lg:px-10 py-8">{children}</main>
       </body>
     </html>
   );

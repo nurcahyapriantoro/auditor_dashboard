@@ -30,6 +30,7 @@ class AuditFinding(Base):
     finding_date: Mapped[date] = mapped_column(Date, nullable=False)
     deadline_date = Column(Date, nullable=True)
     aging_days: Mapped[int] = mapped_column(Integer, nullable=False, default=0, server_default=text("0"))
+    remaining_days: Mapped[int | None] = mapped_column(Integer, nullable=True)
     created_at = Column(TIMESTAMP, server_default=text('CURRENT_TIMESTAMP'))
     updated_at = Column(TIMESTAMP, server_default=text('CURRENT_TIMESTAMP'), server_onupdate=text('CURRENT_TIMESTAMP'))
 
