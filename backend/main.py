@@ -949,82 +949,131 @@ def get_metrics(
     db: Session = Depends(get_db),
 ):
     """Aggregations for charts: aging buckets and directorate counts."""
-    # Validate dates and enums
-    def _validate_date(label: str, s: Optional[str]):
-        if not s:
-            return None
-        try:
-            # Expect YYYY-MM-DD
-            dt = datetime.strptime(s, "%Y-%m-%d").date()
-            return dt
-        except ValueError:
-            raise HTTPException(status_code=400, detail=f"Invalid {label}: expected YYYY-MM-DD")
+    try:
+        def _validate_date(label: str, value: Optional[str]):
+            if not value:
+                return None
+            try:
+                return datetime.strptime(value, "%Y-%m-%d").date()
+            except ValueError:
+                raise HTTPException(status_code=400, detail=f"Invalid {label}: expected YYYY-MM-DD")
 
-    start_dt = _validate_date("start_date", start_date)
-    end_dt = _validate_date("end_date", end_date)
-    if start_dt and end_dt and start_dt > end_dt:
-        raise HTTPException(status_code=400, detail="start_date cannot be after end_date")
+        start_dt = _validate_date("start_date", start_date)
+        end_dt = _validate_date("end_date", end_date)
+        if start_dt and end_dt and start_dt > end_dt:
+            raise HTTPException(status_code=400, detail="start_date cannot be after end_date")
 
-    if status_filter and status_filter not in ("Open", "Closed"):
-        raise HTTPException(status_code=400, detail="status_filter must be 'Open' or 'Closed'")
-    # Build WHERE clause
-    where_clauses = []
-    params: dict[str, object] = {}
-    if start_dt:
-        where_clauses.append("finding_date >= :start_date")
-        params["start_date"] = start_dt
-    if end_dt:
-        where_clauses.append("finding_date <= :end_date")
-        params["end_date"] = end_dt
-    if status_filter:
-        where_clauses.append("status = :status")
-        params["status"] = status_filter
-    if directorate_filter:
-        where_clauses.append("directorate = :directorate")
-        params["directorate"] = directorate_filter
-    where_sql = " WHERE " + " AND ".join(where_clauses) if where_clauses else ""
+        if status_filter and status_filter not in ("Open", "Closed"):
+            raise HTTPException(status_code=400, detail="status_filter must be 'Open' or 'Closed'")
 
-    # Try cache
-    cache_key = f"metrics:{start_date}:{end_date}:{status_filter}:{directorate_filter}"
-    client = _get_redis_client()
-    if client:
-        cached = client.get(cache_key)
-        if cached:
-            import json
-            return json.loads(cached)
+        where_clauses = []
+        params: dict[str, object] = {}
+        if start_dt:
+            where_clauses.append("finding_date >= :start_date")
+            params["start_date"] = start_dt
+        if end_dt:
+            where_clauses.append("finding_date <= :end_date")
+            params["end_date"] = end_dt
+        if status_filter:
+            where_clauses.append("status = :status")
+            params["status"] = status_filter
+        if directorate_filter:
+            where_clauses.append("directorate = :directorate")
+            params["directorate"] = directorate_filter
+        where_sql = " WHERE " + " AND ".join(where_clauses) if where_clauses else ""
 
-    # Aging buckets using MySQL DATEDIFF
-    aging_sql = text(
-        f"""
-        SELECT 
-          SUM(CASE WHEN DATEDIFF(NOW(), finding_date) <= 30 THEN 1 ELSE 0 END) AS lt_30,
-          SUM(CASE WHEN DATEDIFF(NOW(), finding_date) > 30 AND DATEDIFF(NOW(), finding_date) <= 60 THEN 1 ELSE 0 END) AS bt_30_60,
-          SUM(CASE WHEN DATEDIFF(NOW(), finding_date) > 60 THEN 1 ELSE 0 END) AS gt_60
-        FROM audit_findings{where_sql}
-        """
-    )
-    lt_30, bt_30_60, gt_60 = db.execute(aging_sql, params).one()
+        cache_key = f"metrics:{start_date}:{end_date}:{status_filter}:{directorate_filter}"
+        client = _get_redis_client()
+        if client:
+            try:
+                cached = client.get(cache_key)
+            except Exception:
+                cached = None
+            if cached:
+                import json
+                return json.loads(cached)
 
-    # Counts per directorate
-    dir_rows = db.execute(text(f"SELECT directorate, COUNT(*) AS cnt FROM audit_findings{where_sql} GROUP BY directorate"), params).mappings().all()
-    directorate_counts = {r["directorate"]: r["cnt"] for r in dir_rows}
+        aging_sql = text(
+            f"""
+            SELECT 
+              SUM(
+                CASE
+                  WHEN status = 'Open'
+                   AND deadline_date IS NOT NULL
+                   AND deadline_date <= q.quarter_end
+                   AND DATEDIFF(deadline_date, CURDATE()) < 30
+                  THEN 1 ELSE 0
+                END
+              ) AS lt_30,
+              SUM(
+                CASE
+                  WHEN status = 'Open'
+                   AND deadline_date IS NOT NULL
+                   AND deadline_date <= q.quarter_end
+                   AND DATEDIFF(deadline_date, CURDATE()) >= 30
+                   AND DATEDIFF(deadline_date, CURDATE()) <= 60
+                  THEN 1 ELSE 0
+                END
+              ) AS bt_30_60,
+              SUM(
+                CASE
+                  WHEN status = 'Open'
+                   AND deadline_date IS NOT NULL
+                   AND (
+                     deadline_date > q.quarter_end
+                     OR DATEDIFF(deadline_date, CURDATE()) > 60
+                   )
+                  THEN 1 ELSE 0
+                END
+              ) AS gt_60
+            FROM audit_findings
+            CROSS JOIN (
+              SELECT CASE QUARTER(CURDATE())
+                WHEN 1 THEN STR_TO_DATE(CONCAT(YEAR(CURDATE()), '-03-31'), '%Y-%m-%d')
+                WHEN 2 THEN STR_TO_DATE(CONCAT(YEAR(CURDATE()), '-06-30'), '%Y-%m-%d')
+                WHEN 3 THEN STR_TO_DATE(CONCAT(YEAR(CURDATE()), '-09-30'), '%Y-%m-%d')
+                ELSE STR_TO_DATE(CONCAT(YEAR(CURDATE()), '-12-31'), '%Y-%m-%d')
+              END AS quarter_end
+            ) q
+            {where_sql}
+            """
+        )
+        lt_30, bt_30_60, gt_60 = db.execute(aging_sql, params).one()
 
-    result = {
-        "aging_buckets": {
-            "<30 Days": int(lt_30 or 0),
-            "30-60 Days": int(bt_30_60 or 0),
-            ">60 Days": int(gt_60 or 0),
-        },
-        "directorate_counts": directorate_counts,
-        "filters": {"start_date": start_date, "end_date": end_date, "status": status_filter, "directorate": directorate_filter},
-        "generated_at": datetime.utcnow().isoformat() + "Z",
-    }
+        dir_rows = db.execute(
+            text(f"SELECT directorate, COUNT(*) AS cnt FROM audit_findings{where_sql} GROUP BY directorate"),
+            params,
+        ).mappings().all()
+        directorate_counts = {r["directorate"]: int(r["cnt"] or 0) for r in dir_rows}
 
-    if client:
-        import json
-        client.setex(cache_key, 60, json.dumps(result))  # cache for 60 seconds
+        result = {
+            "aging_buckets": {
+                "<30 Days": int(lt_30 or 0),
+                "30-60 Days": int(bt_30_60 or 0),
+                ">60 Days": int(gt_60 or 0),
+            },
+            "directorate_counts": directorate_counts,
+            "filters": {
+                "start_date": start_date,
+                "end_date": end_date,
+                "status": status_filter,
+                "directorate": directorate_filter,
+            },
+            "generated_at": datetime.utcnow().isoformat() + "Z",
+        }
 
-    return result
+        if client:
+            try:
+                import json
+                client.setex(cache_key, 60, json.dumps(result))  # cache for 60 seconds
+            except Exception:
+                pass
+
+        return result
+    except HTTPException:
+        raise
+    except Exception as exc:
+        raise HTTPException(status_code=500, detail=f"metrics_failed: {type(exc).__name__}: {exc}")
 
 
 def _serialize_value(value: Any) -> Any:

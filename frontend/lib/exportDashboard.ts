@@ -46,8 +46,8 @@ type ExportPayload = {
     openTotal: number;
     closedTotal: number;
     dueSoonCount: number;
-    overdueCount: number;
-    overdueShare: number;
+    urgentCount: number;
+    urgentShare: number;
     highRiskShare: number;
   };
 };
@@ -297,7 +297,7 @@ export function exportDashboardToExcel(payload: ExportPayload) {
 
   const topDirectorate = [...payload.directorateData].sort((a, b) => (b.value ?? 0) - (a.value ?? 0))[0];
   const topAssignment = assignmentEntries[0];
-  const worstAssignment = assignmentEntries.sort((a, b) => b.gt60 - a.gt60)[0];
+  const urgentAssignment = assignmentEntries.sort((a, b) => b.lt30 - a.lt30)[0];
   const topPic = [...payload.picWorkloadData].sort((a, b) => (b.open ?? 0) - (a.open ?? 0))[0];
   const topRoot = payload.rootCauseData[0]?.items?.[0];
 
@@ -314,11 +314,11 @@ export function exportDashboardToExcel(payload: ExportPayload) {
       "Total findings grouped by assignment name",
     ],
     [
-      ">60 Days Assignment Hotspot",
-      worstAssignment && worstAssignment.gt60 > 0
-        ? `${worstAssignment.assignment} (${worstAssignment.gt60} overdue >60d)`
-        : "No >60d backlog",
-      "Assignments with biggest >60 aging bucket",
+      "<30 Days Assignment Hotspot",
+      urgentAssignment && urgentAssignment.lt30 > 0
+        ? `${urgentAssignment.assignment} (${urgentAssignment.lt30} due <30d)`
+        : "No urgent <30d",
+      "Assignments with the most urgent (<30 days) findings",
     ],
     [
       "PIC With Most Open",
@@ -343,8 +343,8 @@ export function exportDashboardToExcel(payload: ExportPayload) {
     ["Active Findings", payload.overview.openTotal, "Total Findings - Closed"],
     ["Completion Rate", `${payload.stats.completion_rate}%`, "As provided by backend"],
     ["High Risk Open", payload.stats.high_risk_open, "Currently open with High risk"],
-    [">60 Days Overdue", payload.overview.overdueCount, ">60 bucket from Aging chart"],
-    ["Overdue Share", `${payload.overview.overdueShare}%`, "Percent of total"],
+    ["Urgent <30 Days", payload.overview.urgentCount, "<30 days bucket from Aging Profile"],
+    ["Urgent Share", `${payload.overview.urgentShare}%`, "Percent of total"],
     ["Due ≤30 Days", payload.overview.dueSoonCount, "Remaining days <= 30"],
     ["High Risk Share vs Active", `${payload.overview.highRiskShare}%`, "High risk compared to active"],
     [],

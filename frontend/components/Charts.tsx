@@ -61,10 +61,10 @@ type RootCauseSection = {
 };
 
 export function AgingDonut({ data }: { data: { name: string; value: number }[] }) {
-  const COLORS = ['#0A2A66', '#2563EB', '#E31E25', '#FACC15'];
+  const COLORS = ['#E31E25', '#FACC15', '#16A34A'];
   const total = data.reduce((acc, curr) => acc + curr.value, 0);
-  const overdue = data.find((entry) => entry.name.toLowerCase().includes('>60'))?.value ?? 0;
-  const overdueShare = total ? Math.round((overdue / total) * 100) : 0;
+  const urgent = data.find((entry) => entry.name.toLowerCase().includes('<30'))?.value ?? 0;
+  const urgentShare = total ? Math.round((urgent / total) * 100) : 0;
 
   if (total === 0) {
     return (
@@ -88,7 +88,7 @@ export function AgingDonut({ data }: { data: { name: string; value: number }[] }
         </div>
         <span className="inline-flex items-center gap-2 rounded-full bg-brand-red/10 px-3 py-1 text-xs font-medium text-brand-red">
           <span className="h-2 w-2 rounded-full bg-brand-red animate-pulse" />
-          &gt;60 Days: {overdue} ({overdueShare}%)
+          &lt;30 Days: {urgent} ({urgentShare}%)
         </span>
       </div>
       <div className="relative h-64 px-2 pb-4">
@@ -139,7 +139,7 @@ export function AgingDonut({ data }: { data: { name: string; value: number }[] }
 
 export function DirectorateBar({ data }: { data: DirectorateDatum[] }) {
   const COLOR_POOL = ['#0B3B8C', '#2563EB', '#DB2777', '#16A34A', '#F97316', '#F59E0B', '#14B8A6', '#6366F1', '#EC4899', '#22D3EE', '#84CC16', '#9333EA'];
-  const sorted = [...data].sort((a, b) => (b.value ?? 0) - (a.value ?? 0));
+  const sorted = [...data].sort((a, b) => (a.value ?? 0) - (b.value ?? 0));
   const hasData = sorted.some((entry) => (entry.value ?? 0) > 0);
   const colorMap = new Map<string, string>();
   sorted.forEach((entry, idx) => {
@@ -159,6 +159,10 @@ export function DirectorateBar({ data }: { data: DirectorateDatum[] }) {
     );
   }
 
+  const MIN_CHART_HEIGHT = 256;
+  const ROW_HEIGHT = 38;
+  const chartHeight = Math.max(MIN_CHART_HEIGHT, enriched.length * ROW_HEIGHT + 48);
+
   return (
     <Card className="relative overflow-hidden !p-0">
       <div className="absolute inset-0 bg-gradient-to-br from-white via-sky-50 to-white" />
@@ -172,9 +176,9 @@ export function DirectorateBar({ data }: { data: DirectorateDatum[] }) {
           Avg days open
         </span>
       </div>
-      <div className="relative h-64 px-2 pb-4">
-        <ResponsiveContainer>
-          <BarChart data={enriched} layout="vertical" barSize={26} margin={{ top: 10, right: 24, bottom: 30, left: 90 }}>
+      <div className="relative max-h-96 overflow-y-auto px-2 pb-4">
+        <ResponsiveContainer width="100%" height={chartHeight}>
+          <BarChart data={enriched} layout="vertical" barSize={22} barCategoryGap={10} margin={{ top: 10, right: 24, bottom: 30, left: 20 }}>
             <CartesianGrid strokeDasharray="3 3" stroke="#E2E8F0" horizontal={false} />
             <XAxis
               type="number"
@@ -243,10 +247,31 @@ export function DirectorateBar({ data }: { data: DirectorateDatum[] }) {
 }
 
 export function RiskDeadlineScatter({ data }: { data: RiskPoint[] }) {
-  const RISK_COLOURS: Record<RiskPoint["risk_level"], string> = {
-    High: "#E31E25",
-    Medium: "#F97316",
-    Low: "#2563EB",
+  const URGENCY_COLOURS: Record<string, string> = {
+    "<30 Days": "#E31E25",
+    "30-60 Days": "#FACC15",
+    ">60 Days": "#16A34A",
+  };
+
+  const getQuarterEnd = (today: Date) => {
+    const year = today.getFullYear();
+    const month = today.getMonth(); // 0-11
+    if (month <= 2) return new Date(year, 2, 31);
+    if (month <= 5) return new Date(year, 5, 30);
+    if (month <= 8) return new Date(year, 8, 30);
+    return new Date(year, 11, 31);
+  };
+
+  const bucketize = (point: RiskPoint, quarterEnd: Date): "<30 Days" | "30-60 Days" | ">60 Days" => {
+    if (point.deadline_date) {
+      const deadline = new Date(point.deadline_date);
+      if (!Number.isNaN(deadline.getTime()) && deadline.getTime() > quarterEnd.getTime()) {
+        return ">60 Days";
+      }
+    }
+    if (point.days_remaining < 30) return "<30 Days";
+    if (point.days_remaining <= 60) return "30-60 Days";
+    return ">60 Days";
   };
 
   if (!data.length) {
@@ -261,19 +286,29 @@ export function RiskDeadlineScatter({ data }: { data: RiskPoint[] }) {
     );
   }
 
-  const grouped: Record<string, RiskPoint[]> = { High: [], Medium: [], Low: [] };
-  data.forEach((point) => {
-    grouped[point.risk_level] = grouped[point.risk_level] || [];
-    grouped[point.risk_level].push(point);
+  const quarterEnd = getQuarterEnd(new Date());
+  const enriched = data.map((point) => ({
+    ...point,
+    urgency_bucket: bucketize(point, quarterEnd),
+  }));
+
+  const grouped: Record<string, Array<RiskPoint & { urgency_bucket: string }>> = {
+    "<30 Days": [],
+    "30-60 Days": [],
+    ">60 Days": [],
+  };
+  enriched.forEach((point) => {
+    grouped[point.urgency_bucket] = grouped[point.urgency_bucket] || [];
+    grouped[point.urgency_bucket].push(point);
   });
 
   const renderTooltip = ({ active, payload }: any) => {
     if (!active || !payload?.length) return null;
-    const item = payload[0].payload as RiskPoint;
+    const item = payload[0].payload as RiskPoint & { urgency_bucket?: string };
     return (
       <div className="min-w-[200px] rounded-xl border border-brand-navy/10 bg-brand-navy/95 p-4 text-sm text-white shadow-xl">
         <div className="flex items-center justify-between text-xs uppercase tracking-[0.2em] text-white/60">
-          <span>{item.risk_level} Risk</span>
+          <span>{item.urgency_bucket || 'Bucket'}</span>
           <span>{item.status}</span>
         </div>
         <h4 className="mt-2 text-base font-semibold">{item.finding_code}</h4>
@@ -281,6 +316,7 @@ export function RiskDeadlineScatter({ data }: { data: RiskPoint[] }) {
         <dl className="mt-3 space-y-1 text-xs text-white/80">
           <div className="flex justify-between"><dt>Aging</dt><dd>{item.aging_days} days</dd></div>
           <div className="flex justify-between"><dt>Days Remaining</dt><dd>{item.days_remaining}</dd></div>
+          <div className="flex justify-between"><dt>Risk</dt><dd>{item.risk_level}</dd></div>
           {item.deadline_date && <div className="flex justify-between"><dt>Deadline</dt><dd>{item.deadline_date}</dd></div>}
         </dl>
       </div>
@@ -296,10 +332,10 @@ export function RiskDeadlineScatter({ data }: { data: RiskPoint[] }) {
           <h3 className="text-lg font-semibold text-brand-navy">Risk vs Deadline</h3>
         </div>
         <div className="flex items-center gap-3 text-xs font-medium">
-          {(["High", "Medium", "Low"] as RiskPoint["risk_level"][]).map((risk) => (
-            <span key={risk} className="inline-flex items-center gap-2 rounded-full bg-white/50 px-3 py-1 text-brand-navy">
-              <span className="h-2 w-2 rounded-full" style={{ backgroundColor: RISK_COLOURS[risk] }} />
-              {risk}
+          {(["<30 Days", "30-60 Days", ">60 Days"] as const).map((bucket) => (
+            <span key={bucket} className="inline-flex items-center gap-2 rounded-full bg-white/50 px-3 py-1 text-brand-navy">
+              <span className="h-2 w-2 rounded-full" style={{ backgroundColor: URGENCY_COLOURS[bucket] }} />
+              {bucket}
             </span>
           ))}
         </div>
@@ -311,8 +347,8 @@ export function RiskDeadlineScatter({ data }: { data: RiskPoint[] }) {
             <XAxis type="number" dataKey="days_remaining" name="Days Remaining" unit="d" tick={{ fill: '#0A2A66', fontSize: 12 }} />
             <YAxis type="number" dataKey="aging_days" name="Aging" unit="d" tick={{ fill: '#0A2A66', fontSize: 12 }} />
             <Tooltip cursor={{ strokeDasharray: '3 3' }} content={renderTooltip} />
-            {(["High", "Medium", "Low"] as RiskPoint["risk_level"][]).map((risk) => (
-              <Scatter key={risk} name={`${risk} Risk`} data={grouped[risk] || []} fill={RISK_COLOURS[risk]} shape="circle" />
+            {(["<30 Days", "30-60 Days", ">60 Days"] as const).map((bucket) => (
+              <Scatter key={bucket} name={bucket} data={grouped[bucket] || []} fill={URGENCY_COLOURS[bucket]} shape="circle" />
             ))}
             <Legend wrapperStyle={{ paddingTop: 16 }} formatter={(value) => <span className="text-sm text-brand-navy/80">{value}</span>} />
           </ScatterChart>

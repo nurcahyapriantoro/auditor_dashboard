@@ -4,7 +4,7 @@ import { AgingDonut, DirectorateBar, RiskDeadlineScatter, PicWorkloadChart, Tren
 import Card from "./ui/Card";
 import Button from "./ui/Button";
 import { exportDashboardToExcel } from "../lib/exportDashboard";
-import { Flame, FileText, ClipboardList, CalendarClock } from "lucide-react";
+import { FileText, CalendarClock } from "lucide-react";
 
 type DashboardStats = {
   total_findings: number;
@@ -108,16 +108,16 @@ export default function DashboardInteractive() {
     return riskDeadlineData.filter((item) => item.status !== 'Closed' && item.days_remaining >= 0 && item.days_remaining <= 30).length;
   }, [riskDeadlineData]);
 
-  const overdueCount = useMemo(() => {
-    const bucket = donutData.find((entry) => entry.name.toLowerCase().includes('>60'));
+  const urgentCount = useMemo(() => {
+    const bucket = donutData.find((entry) => entry.name.toLowerCase().includes('<30'));
     return bucket?.value ?? 0;
   }, [donutData]);
 
-  const overdueShare = useMemo(() => {
+  const urgentShare = useMemo(() => {
     const total = donutData.reduce((acc, item) => acc + (item.value ?? 0), 0);
     if (!total) return 0;
-    return Math.min(100, Math.round((overdueCount / total) * 100));
-  }, [donutData, overdueCount]);
+    return Math.min(100, Math.round((urgentCount / total) * 100));
+  }, [donutData, urgentCount]);
 
   const highRiskShare = useMemo(() => {
     if (!openTotal) return 0;
@@ -306,8 +306,8 @@ export default function DashboardInteractive() {
           openTotal,
           closedTotal,
           dueSoonCount,
-          overdueCount,
-          overdueShare,
+          urgentCount,
+          urgentShare,
           highRiskShare,
         },
       });
@@ -387,7 +387,7 @@ export default function DashboardInteractive() {
                 </datalist>
               )}
             </div>
-            <div className="grid grid-cols-1 gap-4 md:grid-cols-2 lg:grid-cols-4">
+            <div className="grid grid-cols-1 gap-4 md:grid-cols-2 lg:grid-cols-2">
               <Card className="relative overflow-hidden bg-white shadow-none">
                 <div className="absolute inset-0 bg-gradient-to-br from-brand-navy/10 to-white" />
                 <div className="relative space-y-3 text-brand-navy">
@@ -413,40 +413,6 @@ export default function DashboardInteractive() {
                 </div>
               </Card>
               <Card className="relative overflow-hidden bg-white shadow-none">
-                <div className="absolute inset-0 bg-gradient-to-br from-sky-100/50 to-white" />
-                <div className="relative space-y-3 text-brand-navy">
-                  <div className="flex items-center gap-3">
-                    <div className="rounded-2xl bg-sky-500 p-3 text-white shadow-lg shadow-sky-500/30">
-                      <ClipboardList size={22} strokeWidth={1.75} />
-                    </div>
-                    <div>
-                      <p className="text-xs uppercase text-slate-500">Active Findings</p>
-                      <p className="text-2xl font-semibold">{openTotal}</p>
-                    </div>
-                  </div>
-                  <div className="text-xs text-slate-500">
-                    Global due ≤30 days: <span className="font-semibold text-brand-navy">{dueSoonCount}</span>
-                  </div>
-                </div>
-              </Card>
-              <Card className="relative overflow-hidden bg-white shadow-none">
-                <div className="absolute inset-0 bg-gradient-to-br from-amber-100/40 to-white" />
-                <div className="relative space-y-3 text-brand-navy">
-                  <div className="flex items-center gap-3">
-                    <div className="rounded-2xl bg-amber-500 p-3 text-white shadow-lg shadow-amber-500/30">
-                      <Flame size={22} strokeWidth={1.75} />
-                    </div>
-                    <div>
-                      <p className="text-xs uppercase text-slate-500">High Risk Open</p>
-                      <p className="text-2xl font-semibold">{stats.high_risk_open}</p>
-                    </div>
-                  </div>
-                  <div className="text-xs text-slate-500">
-                    of active: <span className="font-semibold text-brand-navy">{highRiskShare}%</span>
-                  </div>
-                </div>
-              </Card>
-              <Card className="relative overflow-hidden bg-white shadow-none">
                 <div className="absolute inset-0 bg-gradient-to-br from-brand-red/15 to-white" />
                 <div className="relative space-y-3 text-brand-navy">
                   <div className="flex items-center gap-3">
@@ -454,12 +420,12 @@ export default function DashboardInteractive() {
                       <CalendarClock size={22} strokeWidth={1.75} />
                     </div>
                     <div>
-                      <p className="text-xs uppercase text-slate-500">Overdue &gt;60 Days</p>
-                      <p className="text-2xl font-semibold">{overdueCount}</p>
+                      <p className="text-xs uppercase text-slate-500">Urgent &lt;30 Days</p>
+                      <p className="text-2xl font-semibold">{urgentCount}</p>
                     </div>
                   </div>
                   <div className="text-xs text-slate-500">
-                    of total: <span className="font-semibold text-brand-navy">{overdueShare}%</span>
+                    of total: <span className="font-semibold text-brand-navy">{urgentShare}%</span>
                   </div>
                 </div>
               </Card>

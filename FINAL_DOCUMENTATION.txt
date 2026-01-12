@@ -1,0 +1,608 @@
+AUDITOR DASHBOARD PLATFORM (ACC) — FINAL DOCUMENTATION
+Date: 2025-12-28
+
+
+1) RINGKASAN
+===========
+Auditor Dashboard Platform (ACC) adalah "audit command center" yang terdiri dari:
+- Backend: FastAPI + SQLAlchemy (Python) untuk ingest data audit (CSV/XLSX), normalisasi/cleaning, upsert ke MySQL, serta menyediakan endpoint dashboard/analytics.
+- Database: MySQL 8.x sebagai storage utama (tabel findings + log + notifikasi).
+- Frontend: Next.js 14 (React 18) + Tailwind CSS untuk UI Dashboard, Findings, dan Upload.
+- Reporting eksternal: Power BI (opsional) dapat membaca MySQL yang sama.
+
+Fokus utama aplikasi:
+- Sentralisasi audit findings
+- Tracking status (Open/Closed), risk, aging, dan deadline
+- KPI untuk dashboard internal dan ekspor laporan (Excel/CSV)
+
+
+2) ARSITEKTUR & ALUR DATA END-TO-END
+===================================
+2.1 Komponen
+-------------
+- Browser (User)
+  - Upload data audit
+  - Melihat dashboard, analytics, dan daftar temuan
+  - Edit temuan (PATCH) dan melihat audit log
+
+- Frontend (Next.js)
+  - Mengambil data dari backend via REST API
+  - Menyediakan UI:
+    - /          : Dashboard + analytics (charts)
+    - /findings  : Table, filter, edit, logs, notifications, export
+    - /upload    : Upload file (drag/drop) + feedback
+
+- Backend (FastAPI)
+  - Endpoint upload: menerima XLSX/CSV, proses dengan Pandas, normalisasi, lalu upsert ke MySQL.
+  - Endpoint stats/metrics: KPI agregat untuk dashboard.
+  - Endpoint analytics: dataset untuk charts.
+  - Endpoint findings: list + filter + paginasi.
+  - Endpoint update: update record + audit log + notifikasi.
+
+- Database (MySQL)
+  - Menyimpan audit findings dan metadata.
+  - Menyimpan audit_finding_logs (histori perubahan) dan notifications.
+
+
+2.2 Alur data utama (Upload → Dashboard)
+----------------------------------------
+1) User upload file via halaman /upload (frontend)
+2) Frontend melakukan POST multipart/form-data ke:
+   POST {API_BASE}/api/v1/upload
+   field: file
+3) Backend:
+   - Membaca file (CSV atau XLSX)
+   - Menormalkan kolom, membersihkan value, parsing date
+   - Menghitung aging_days, risk_level, status per-PIC, deadline_date, remaining_days
+   - Upsert ke MySQL (key utama: finding_code)
+4) Dashboard (frontend) memuat:
+   - GET /api/v1/stats
+   - GET /api/v1/metrics
+   - GET /api/v1/analytics/*
+   - GET /api/v1/findings (untuk tabel)
+5) User dapat edit temuan:
+   - PATCH /api/v1/findings/{finding_code}
+   - Backend menyimpan audit log dan (opsional) membuat notification
+
+
+2.3 Catatan penting tentang perhitungan (Implementasi saat ini)
+---------------------------------------------------------------
+- Aging buckets untuk /metrics dihitung dari DATEDIFF(NOW(), finding_date) (<=30, 31-60, >60).
+- risk_level default dihitung di proses upload berdasarkan aging_days:
+  - < 30  => Low
+  - 30-90 => Medium
+  - > 90  => High
+- deadline_date dipilih sebagai MAX dari kandidat:
+  - deadline_date (file)
+  - revised_end_date / end_date (jika ada)
+  - deadline per PIC (hasil ekstraksi dari beberapa kolom PIC)
+- remaining_days dihitung terhadap "quarter cutoff" (bukan hari ini).
+  quarter cutoff ditentukan dari tanggal sekarang, lalu:
+  - Jan-Mar  : cutoff = 31 Des tahun sebelumnya
+  - Apr-Jun  : cutoff = 31 Mar tahun ini
+  - Jul-Sep  : cutoff = 30 Jun tahun ini
+  - Okt-Des  : cutoff = 30 Sep tahun ini
+  remaining_days = (deadline_date - cutoff_date).days
+
+- status dapat dipaksa menjadi Closed jika semua PIC pada pic_details berstatus Closed.
+
+
+3) STRUKTUR FOLDER (REPOSITORY MAP)
+==================================
+Root
+- README.md                              Ringkasan proyek + peta dokumentasi
+- 01_Arsitektur_Database.md              Dokumentasi skema & relasi (design)
+- 02_Backend_FastAPI.md                  Panduan backend (design)
+- 03_Frontend_NextJS.md                  Panduan UI (design)
+- 04_Integration_Logic.md                Checklist integrasi
+- 05_PowerBI_Setup.md                    Setup Power BI
+- update01_Database_Schema_MySQL copy 2.md  Update skema
+- update02_Backend_Logic_Processing.md.md   Update logika backend
+- update03_Frontend_UI_Guide.md.md          Update UI
+- update04_Integration_Checklist.md      Update checklist
+
+backend/
+- main.py                                Entrypoint FastAPI (catatan: ada bagian legacy/duplikasi)
+- requirements.txt                       Dependency Python
+- init.sql                               SQL untuk tabel audit_findings (minimal)
+- create_tables.py                       Membuat tabel via SQLAlchemy (tergantung model yang di-import)
+- apply_schema_updates.py                Patch skema + recalculation remaining_days
+- app/
+  - database.py                          Engine SQLAlchemy + dependency get_db()
+  - models.py                            Model SQLAlchemy: AuditFinding, AuditFindingLog, Notification
+  - schemas.py                           Pydantic schema request/response
+  - api/routes.py                        Definisi API utama (router)
+  - services/data_processing.py          Cleaning/normalisasi file upload
+  - utils/cache.py                       Optional Redis client
+  - utils/parsers.py                     Helper parse json/date
+  - db/setup.py                          Compatibility schema (deadline/status)
+- samples/                               Contoh CSV
+
+frontend/
+- package.json                           Dependency & scripts Next.js
+- next.config.js, tsconfig.json, tailwind.config.js, postcss.config.js
+- app/
+  - layout.tsx, page.tsx                 Root dashboard page
+  - findings/page.tsx                    Halaman list + filter findings
+  - upload/page.tsx                      Halaman upload
+- components/
+  - Header.tsx, Dashboard.tsx, Charts.tsx
+  - FindingsTable.tsx                    Table + edit + logs + notifications + export
+  - UploadCard.tsx                       Upload UI
+  - ui/*                                 UI primitives (Button/Card/Badge/Toast/Skeleton)
+- lib/
+  - exportDashboard.ts                   Export Dashboard ke Excel (xlsx-js-style)
+  - directorate.ts                       Formatting label directorate
+
+
+4) PRASYARAT & DEPENDENSI
+========================
+4.1 Prasyarat
+-------------
+- Windows (workspace saat ini Windows)
+- Python 3.11+ (disarankan)
+- Node.js 18+ (untuk Next.js 14)
+- MySQL 8.x
+- (Opsional) Redis 5+ untuk caching endpoint /api/v1/metrics
+
+
+4.2 Backend dependency (backend/requirements.txt)
+-------------------------------------------------
+- fastapi==0.115.0
+- uvicorn[standard]==0.30.0
+- sqlalchemy==2.0.35
+- pymysql==1.1.0
+- pandas==2.2.3
+- python-dotenv==1.0.1
+- openpyxl==3.1.5
+- python-multipart==0.0.9
+- redis==5.0.1 (opsional, caching)
+
+
+4.3 Frontend dependency (frontend/package.json)
+-----------------------------------------------
+- next 14.2.5
+- react 18.2.0
+- tailwindcss 3.4.4
+- recharts 2.10.3
+- xlsx-js-style (export Excel)
+- lucide-react (ikon)
+
+
+5) KONFIGURASI ENVIRONMENT
+==========================
+5.1 Backend (.env)
+------------------
+Backend membaca environment lewat python-dotenv (load .env) pada backend/app/database.py.
+Buat file .env di folder backend/:
+
+MYSQL_USER=root
+MYSQL_PASSWORD=yourpassword
+MYSQL_HOST=127.0.0.1
+MYSQL_PORT=3306
+MYSQL_DB=audit_db
+
+Opsional (Redis caching untuk /api/v1/metrics):
+REDIS_URL=redis://localhost:6379/0
+
+
+5.2 Frontend (.env.local)
+-------------------------
+Buat file frontend/.env.local:
+
+NEXT_PUBLIC_API_BASE=http://localhost:8000
+
+Catatan:
+- Semua fetch di frontend menggunakan NEXT_PUBLIC_API_BASE.
+
+
+6) SETUP DATABASE (MYSQL)
+========================
+6.1 Cara cepat (init.sql)
+------------------------
+File backend/init.sql membuat database audit_db dan tabel audit_findings (minimal).
+
+Langkah:
+1) Jalankan MySQL
+2) Eksekusi backend/init.sql via MySQL client
+
+Catatan:
+- init.sql hanya membuat audit_findings.
+- Tabel audit_finding_logs dan notifications akan dibuat via SQLAlchemy ketika model di-load dan Base.metadata.create_all dipanggil.
+
+
+6.2 Cara via SQLAlchemy (create_tables.py / run backend)
+--------------------------------------------------------
+- Menjalankan backend (uvicorn main:app) akan melakukan Base.metadata.create_all(bind=engine).
+  Karena router & model di-import, tabel AuditFinding, AuditFindingLog, Notification biasanya ikut terbuat.
+
+- Script backend/create_tables.py hanya meng-import AuditFinding.
+  Jika dijalankan sendiri, bisa saja hanya membuat tabel audit_findings.
+
+
+6.3 Patch schema (apply_schema_updates.py)
+------------------------------------------
+Gunakan backend/apply_schema_updates.py untuk:
+- Menambah kolom-kolom baru jika belum ada
+- Mengubah enum status dan risk
+- Menghitung ulang remaining_days berdasarkan quarter cutoff
+
+Jalankan:
+- python apply_schema_updates.py
+
+
+7) MENJALANKAN APLIKASI (LOCAL DEVELOPMENT)
+==========================================
+7.1 Menjalankan Backend (FastAPI)
+---------------------------------
+Dari PowerShell:
+
+cd e:\Cahyo\AuditorDashboard\backend
+python -m venv .venv
+.\.venv\Scripts\Activate.ps1
+python -m pip install --upgrade pip
+pip install -r requirements.txt
+uvicorn main:app --reload --host 0.0.0.0 --port 8000
+
+Jika PowerShell menolak Activate.ps1, gunakan:
+Set-ExecutionPolicy -Scope Process -ExecutionPolicy Bypass
+
+Cek API:
+- http://localhost:8000/health
+- http://localhost:8000/docs
+
+
+7.2 Menjalankan Frontend (Next.js)
+----------------------------------
+cd e:\Cahyo\AuditorDashboard\frontend
+npm install
+npm run dev
+
+Akses UI:
+- http://localhost:3000/
+
+
+8) API SPEC (BACKEND)
+=====================
+Base URL (local): http://localhost:8000
+
+Catatan:
+- API utama terdefinisi di backend/app/api/routes.py.
+- Swagger tersedia di /docs.
+
+
+8.1 Health
+----------
+GET /health
+Response:
+{ "status": "ok" }
+
+
+8.2 Upload (Ingest & Upsert)
+----------------------------
+POST /api/v1/upload
+Content-Type: multipart/form-data
+Field:
+- file: .csv atau .xlsx
+
+Behavior:
+- .xlsx: membaca sheet bernama "Ideagen Internal Audit export d" (lihat IDEAGEN_SHEET_NAME)
+- Normalisasi kolom, parsing date, infer directorate, merge PIC, hitung aging/risk/deadline/remaining
+- Upsert ke MySQL dengan ON DUPLICATE KEY UPDATE berdasarkan finding_code
+
+Catatan input:
+- Sistem akan men-generate/menormalisasi `status` dan `risk_level` bila tidak tersedia di file.
+- Kolom yang benar-benar wajib ada di file: Finding Code/Unique Reference, Directorate, Issue Title/Title, dan Finding Date/Created Date.
+
+Response (contoh):
+{ "status": "success", "rows_processed": 123 }
+
+Error umum:
+- 400: file extension bukan .csv/.xlsx
+- 400: sheet excel tidak ditemukan
+- 400: missing required columns atau date invalid
+- 500: error unexpected
+
+
+8.3 Dashboard Stats
+-------------------
+GET /api/v1/stats
+Response model (DashboardStats):
+- total_findings: int
+- completion_rate: float
+- critical_overdue: int   (High risk dan age > 60 hari, via SQL)
+- high_risk_open: int
+- last_updated_at: datetime | null
+
+
+8.4 Findings List (Pagination + Filters)
+----------------------------------------
+GET /api/v1/findings
+Query:
+- page (default 1)
+- limit (default 10, max 200)
+- search (mencari finding_code atau issue_title)
+- directorate_filter
+- status_filter (Open|Closed)
+- risk_filter (validasi di endpoint; idealnya gunakan nilai dari /filter-options)
+- origin_filter
+- company_filter
+- assignment_name_filter
+- assignment_period_filter
+- function_filter
+- pic_filter (LIKE)
+- start_date (YYYY-MM-DD)
+- end_date (YYYY-MM-DD)
+
+Response:
+- total, total_pages, page, limit, items[]
+
+
+8.5 Metrics (Aging Buckets + Directorate Counts)
+------------------------------------------------
+GET /api/v1/metrics
+Query opsional:
+- start_date, end_date (YYYY-MM-DD)
+- status_filter (Open|Closed)
+- directorate_filter
+
+Response:
+{
+  "aging_buckets": {"<30 Days": n, "30-60 Days": n, ">60 Days": n},
+  "directorate_counts": {"Directorate A": 10, ...},
+  "filters": { ... },
+  "generated_at": "...Z"
+}
+
+Caching:
+- Jika REDIS_URL diset dan Redis tersedia, hasil di-cache 60 detik.
+
+
+8.6 Analytics
+-------------
+GET /api/v1/analytics/directorate-performance
+- Mengembalikan per-directorate: total/open/closed/avg_aging/high_risk_open.
+
+GET /api/v1/analytics/risk-deadline
+- Mengembalikan titik scatter untuk findings yang memiliki deadline_date.
+- days_remaining dihitung terhadap hari ini, tetapi untuk status Closed diset 0.
+
+GET /api/v1/analytics/pic-workload
+- Mengagregasi dari pic_details JSON.
+- Output mencakup nearest_deadline (min date) dan list findings per PIC.
+
+GET /api/v1/analytics/trends
+- Tren bulanan opened (finding_date) vs closed (updated_at untuk status Closed).
+
+GET /api/v1/analytics/root-causes
+- Breakdown bucket untuk origin, issue_category, recommendation_category.
+
+
+8.7 Update Finding + Audit Log + Notification
+---------------------------------------------
+PATCH /api/v1/findings/{finding_code}
+Body (AuditFindingUpdate), field opsional:
+- directorate, issue_title, description, pic_name, pic_details
+- assignment_name, assignment_period
+- origin, recommendation_category, issue_category
+- company, function
+- risk_level (Low|Medium|High)
+- status (Open|Closed)
+- deadline_date (ISO date atau null)
+- performed_by (string)
+
+Behavior:
+- Validasi input string, normalisasi enum
+- Menghitung ulang remaining_days (quarter cutoff)
+- Menulis audit log ke audit_finding_logs
+- Membuat notification jika status atau deadline berubah
+
+
+8.8 Filter Options
+------------------
+GET /api/v1/findings/filter-options
+Mengembalikan distinct values untuk dropdown filter:
+- directorates, statuses, risk_levels, origins, companies, assignment_names, assignment_periods, functions, pics
+
+
+8.9 Finding Logs
+----------------
+GET /api/v1/findings/{finding_code}/logs
+Mengembalikan histori perubahan dari audit_finding_logs.
+
+
+8.10 Notifications
+------------------
+GET /api/v1/notifications
+POST /api/v1/notifications/{notification_id}/read
+
+
+9) FRONTEND (NEXT.JS) — FITUR & HALAMAN
+======================================
+9.1 Konfigurasi API Base
+------------------------
+Sebagian besar halaman/komponen mengambil API base dari:
+- process.env.NEXT_PUBLIC_API_BASE
+Default fallback: http://localhost:8000
+
+
+9.2 Halaman
+------------
+/ (Dashboard)
+- Komponen utama: frontend/components/Dashboard.tsx
+- Data sources:
+  - /api/v1/stats
+  - /api/v1/metrics
+  - /api/v1/analytics/*
+- Fitur:
+  - Filter date range, status, dan directorate untuk metrics/analytics
+  - Export dashboard ke Excel
+
+/findings
+- Menyediakan filter sederhana + advanced filters.
+- Memanggil /api/v1/findings/filter-options untuk isi dropdown.
+- Memanggil /api/v1/findings untuk data list.
+
+/upload
+- Upload UI + panduan kolom.
+- UploadCard melakukan POST /api/v1/upload.
+
+
+9.3 Komponen penting
+--------------------
+- frontend/components/FindingsTable.tsx
+  - Table findings (paginasi)
+  - View detail
+  - Edit finding (PATCH)
+  - Load audit logs (GET /logs)
+  - Notifications panel (GET /notifications + mark read)
+  - Export:
+    - Export CSV untuk data tabel
+    - Export printable view (window.open)
+
+- frontend/components/Charts.tsx
+  - Recharts untuk:
+    - AgingDonut
+    - DirectorateBar
+    - RiskDeadlineScatter
+    - PicWorkloadChart
+    - TrendsAreaChart
+    - RootCauseBreakdown
+
+- frontend/lib/exportDashboard.ts
+  - Export ke Excel (xlsx-js-style) dengan styling, beberapa sheet, autofilter, freeze header.
+
+
+10) FORMAT DATA UPLOAD (CSV/XLSX)
+================================
+10.1 Format file
+----------------
+- CSV: harus memiliki header row.
+- XLSX: harus memiliki sheet bernama:
+  "Ideagen Internal Audit export d"
+  Sistem akan mencari row header di 15 baris pertama (heuristik), lalu menggunakan row itu sebagai header.
+
+
+10.2 Kolom yang didukung
+------------------------
+Kolom minimal (wajib ada di file input):
+- Finding Code (atau Unique Reference)
+- Directorate
+- Issue Title (atau Title)
+- Finding Date (atau Created Date)
+
+Kolom yang bisa tidak ada (akan diisi/diturunkan oleh sistem):
+- Status (default: Open; bisa dipaksa Closed jika semua PIC detail Closed)
+- Risk Level (diturunkan dari aging_days: <30 Low, 30–90 Medium, >90 High)
+
+Kolom yang akan diproses jika tersedia:
+- Description
+- Origin
+- Recommendation Category
+- Issue Category
+- Assignment Period
+- Assignment Name
+- Company
+- Function
+- Deadline (atau Revised End Date / End Date)
+- PIC Name
+
+Kolom per-PIC yang dipahami (jika file berasal dari Ideagen export):
+- PIC Auditee 1..4
+- Status Progress PIC 1..4
+- Revised End Date 1.1..1.3, 2.1..2.3, dst
+- End Date PIC 1..4
+- Closed Date PIC 1..4
+
+
+10.3 Output field yang disimpan ke DB
+-------------------------------------
+Tabel audit_findings menyimpan:
+- finding_code (unique)
+- directorate
+- pic_name
+- pic_details (JSON array)
+- issue_title
+- description
+- origin
+- recommendation_category
+- issue_category
+- assignment_period
+- assignment_name
+- company
+- function
+- risk_level (ENUM: Low|Medium|High)
+- status (ENUM: Open|Closed)
+- finding_date
+- deadline_date (nullable)
+- remaining_days (nullable)
+- aging_days
+- timestamps created_at, updated_at
+
+
+11) POWER BI (OPSIONAL)
+======================
+Dokumen referensi:
+- 05_PowerBI_Setup.md
+
+Saran integrasi:
+- Power BI DirectQuery/Import dari MySQL (audit_db).
+- Dataset refresh sesuai kebutuhan (mis. harian).
+
+
+12) DEPLOYMENT (RINGKAS)
+========================
+12.1 Backend
+------------
+- Jalankan dengan Uvicorn/Gunicorn (Linux production), set environment variables.
+- Pastikan CORS dikonfigurasi sesuai domain production.
+
+12.2 Frontend
+-------------
+- next build lalu next start.
+- NEXT_PUBLIC_API_BASE diarahkan ke URL backend production.
+
+12.3 Database
+-------------
+- MySQL managed (mis. Azure Database for MySQL) disarankan untuk production.
+- Backup schedule + user privilege minimum.
+
+12.4 Secrets
+------------
+- Jangan commit .env / .env.local.
+- Gunakan secret manager di production.
+
+
+13) TROUBLESHOOTING
+===================
+- Backend gagal konek DB:
+  - Pastikan MYSQL_* di backend/.env benar.
+  - Pastikan driver PyMySQL terpasang (requirements.txt).
+
+- Upload gagal (400 Missing required columns):
+  - Pastikan header sesuai (Finding Code, Directorate, Issue Title, Finding Date).
+  - Untuk XLSX pastikan sheet name benar: "Ideagen Internal Audit export d".
+
+- Date parsing error:
+  - Gunakan format YYYY-MM-DD untuk CSV.
+  - Untuk XLSX, pastikan cell berformat date yang dapat diparse.
+
+- Dashboard kosong:
+  - Pastikan sudah ada data di audit_findings.
+  - Coba upload sample di backend/samples.
+
+- CORS error ketika frontend & backend beda domain:
+  - Ubah allow_origins pada FastAPI (lihat backend/main.py / middleware).
+
+- Redis caching tidak jalan:
+  - Pastikan REDIS_URL terisi dan Redis aktif.
+
+
+14) CATATAN MAINTENANCE
+=======================
+- Sumber API utama berada di backend/app/api/routes.py.
+- backend/main.py saat ini memiliki bagian legacy/duplikasi endpoint; jaga konsistensi agar perubahan endpoint tidak mismatch.
+- Skema minimal disediakan di backend/init.sql; untuk evolusi skema gunakan apply_schema_updates.py.
+
+
+END OF DOCUMENT
