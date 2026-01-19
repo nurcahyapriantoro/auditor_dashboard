@@ -77,11 +77,11 @@ Fokus utama aplikasi:
   - revised_end_date / end_date (jika ada)
   - deadline per PIC (hasil ekstraksi dari beberapa kolom PIC)
 - remaining_days dihitung terhadap "quarter cutoff" (bukan hari ini).
-  quarter cutoff ditentukan dari tanggal sekarang, lalu:
-  - Jan-Mar  : cutoff = 31 Des tahun sebelumnya
-  - Apr-Jun  : cutoff = 31 Mar tahun ini
-  - Jul-Sep  : cutoff = 30 Jun tahun ini
-  - Okt-Des  : cutoff = 30 Sep tahun ini
+  quarter cutoff ditentukan dari tanggal sekarang sebagai akhir triwulan berjalan (triwulan yang akan datang), lalu:
+  - Jan-Mar  : cutoff = 31 Mar tahun ini
+  - Apr-Jun  : cutoff = 30 Jun tahun ini
+  - Jul-Sep  : cutoff = 30 Sep tahun ini
+  - Okt-Des  : cutoff = 31 Des tahun ini
   remaining_days = (deadline_date - cutoff_date).days
 
 - status dapat dipaksa menjadi Closed jika semua PIC pada pic_details berstatus Closed.

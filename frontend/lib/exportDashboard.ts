@@ -306,7 +306,7 @@ export function exportDashboardToExcel(payload: ExportPayload) {
     [
       "Top Aging Directorate",
       topDirectorate ? `${formatDirectorateLabel(topDirectorate.name)} (${topDirectorate.value} days)` : "-",
-      "Highest average aging from Directorate Aging chart",
+      "Highest average days open from Directorate chart",
     ],
     [
       "Most Active Assignment",
@@ -399,7 +399,7 @@ export function exportDashboardToExcel(payload: ExportPayload) {
   });
 
   const directorateRows = [
-    ["Directorate", "Avg Aging (Days)", "Open", "Closed", "Total", "High Risk Open"],
+    ["Directorate", "Avg Days Open", "Open", "Closed", "Total", "High Risk Open"],
     ...payload.directorateData.map((item) => [
       formatDirectorateLabel(item.name),
       item.value ?? 0,
@@ -415,7 +415,7 @@ export function exportDashboardToExcel(payload: ExportPayload) {
     freezeHeader: true,
     autoFilter: true,
     title: "Directorate Performance",
-    subtitle: "Ranking by average aging and workload",
+    subtitle: "Ranking by average days open and workload",
   });
 
   const riskRows = [

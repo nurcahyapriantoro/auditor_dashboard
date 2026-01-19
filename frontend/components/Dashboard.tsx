@@ -5,6 +5,8 @@ import Card from "./ui/Card";
 import Button from "./ui/Button";
 import { exportDashboardToExcel } from "../lib/exportDashboard";
 import { FileText, CalendarClock } from "lucide-react";
+import { formatDirectorateLabel } from "../lib/directorate";
+import ChartInlineFilters, { type ChartFilterState } from './ChartInlineFilters';
 
 type DashboardStats = {
   total_findings: number;
@@ -62,25 +64,121 @@ type RootCauseSectionData = {
   items: { label: string; value: number }[];
 };
 
+type DirectorateDetailsPic = {
+  pic: string;
+  open_findings: number;
+  high_risk_open: number;
+  avg_aging: number;
+  max_aging: number;
+};
+
+type DirectorateDetailsFinding = {
+  finding_code: string;
+  issue_title?: string | null;
+  risk_level?: string | null;
+  status?: string | null;
+  finding_date?: string | null;
+  deadline_date?: string | null;
+  aging_days: number;
+  pics: string[];
+};
+
+type DirectorateDetailsResponse = {
+  directorate: string;
+  open_findings: number;
+  pics: DirectorateDetailsPic[];
+  findings: DirectorateDetailsFinding[];
+};
+
+type AgingProfileDetailItem = {
+  finding_code: string;
+  directorate?: string | null;
+  issue_title?: string | null;
+  pic_name?: string | null;
+  pic_details?: any;
+  risk_level?: string | null;
+  status?: string | null;
+  finding_date?: string | null;
+  deadline_date?: string | null;
+  remaining_days?: number | null;
+  aging_days?: number | null;
+};
+
+type AgingProfileDetailsResponse = {
+  bucket: string;
+  total: number;
+  limit: number;
+  items: AgingProfileDetailItem[];
+};
+
 const API_BASE = process.env.NEXT_PUBLIC_API_BASE || "http://localhost:8000";
 
 export default function DashboardInteractive() {
   const [stats, setStats] = useState<DashboardStats>(DEFAULT_STATS);
+  const [overviewDonutData, setOverviewDonutData] = useState<{name:string; value:number}[]>([]);
   const [donutData, setDonutData] = useState<{name:string; value:number}[]>([]);
   const [directorateData, setDirectorateData] = useState<DirectoratePerformanceDatum[]>([]);
   const [riskDeadlineData, setRiskDeadlineData] = useState<RiskScatterPoint[]>([]);
   const [picWorkloadData, setPicWorkloadData] = useState<PicWorkloadDatum[]>([]);
   const [trendData, setTrendData] = useState<TrendDatum[]>([]);
   const [rootCauseData, setRootCauseData] = useState<RootCauseSectionData[]>([]);
-  const [startDate, setStartDate] = useState<string>("");
-  const [endDate, setEndDate] = useState<string>("");
-  const [status, setStatus] = useState<string>("");
-  const [directorate, setDirectorate] = useState<string>("");
-  const [error, setError] = useState<string | null>(null);
-  const [loading, setLoading] = useState<boolean>(false);
-  const [analyticsError, setAnalyticsError] = useState<string | null>(null);
-  const [analyticsLoading, setAnalyticsLoading] = useState<boolean>(false);
+
+  const [directorateOptions, setDirectorateOptions] = useState<string[]>([]);
+
+  const [donutFilters, setDonutFilters] = useState<ChartFilterState>({ startDate: '', endDate: '', status: '', directorate: '' });
+  const [directorateFilters, setDirectorateFilters] = useState<ChartFilterState>({ startDate: '', endDate: '', status: '', directorate: '' });
+  const [riskFilters, setRiskFilters] = useState<ChartFilterState>({ startDate: '', endDate: '', status: '', directorate: '' });
+  const [picFilters, setPicFilters] = useState<ChartFilterState>({ startDate: '', endDate: '', status: '', directorate: '' });
+  const [trendFilters, setTrendFilters] = useState<ChartFilterState>({ startDate: '', endDate: '', status: '', directorate: '' });
+  const [rootCauseFilters, setRootCauseFilters] = useState<ChartFilterState>({ startDate: '', endDate: '', status: '', directorate: '' });
+
+  const [donutLoading, setDonutLoading] = useState(false);
+  const [directorateLoading, setDirectorateLoading] = useState(false);
+  const [riskLoading, setRiskLoading] = useState(false);
+  const [picLoading, setPicLoading] = useState(false);
+  const [trendLoading, setTrendLoading] = useState(false);
+  const [rootLoading, setRootLoading] = useState(false);
+
+  const [donutError, setDonutError] = useState<string | null>(null);
+  const [directorateError, setDirectorateError] = useState<string | null>(null);
+  const [riskError, setRiskError] = useState<string | null>(null);
+  const [picError, setPicError] = useState<string | null>(null);
+  const [trendError, setTrendError] = useState<string | null>(null);
+  const [rootError, setRootError] = useState<string | null>(null);
   const [exporting, setExporting] = useState(false);
+
+  const [directorateDetailOpen, setDirectorateDetailOpen] = useState(false);
+  const [directorateDetailLoading, setDirectorateDetailLoading] = useState(false);
+  const [directorateDetailError, setDirectorateDetailError] = useState<string | null>(null);
+  const [directorateDetail, setDirectorateDetail] = useState<DirectorateDetailsResponse | null>(null);
+
+  const [agingDetailOpen, setAgingDetailOpen] = useState(false);
+  const [agingDetailLoading, setAgingDetailLoading] = useState(false);
+  const [agingDetailError, setAgingDetailError] = useState<string | null>(null);
+  const [agingDetail, setAgingDetail] = useState<AgingProfileDetailsResponse | null>(null);
+
+  const openAgingBucketDetails = async (bucketName: string) => {
+    if (!bucketName) return;
+    setAgingDetailOpen(true);
+    setAgingDetailLoading(true);
+    setAgingDetailError(null);
+    setAgingDetail(null);
+    try {
+      const params = new URLSearchParams({ bucket: bucketName });
+      if (donutFilters.startDate) params.set('start_date', donutFilters.startDate);
+      if (donutFilters.endDate) params.set('end_date', donutFilters.endDate);
+      if (donutFilters.status) params.set('status_filter', donutFilters.status);
+      if (donutFilters.directorate) params.set('directorate_filter', donutFilters.directorate);
+      const res = await fetch(`${API_BASE}/api/v1/analytics/aging-profile-details?${params.toString()}`, { credentials: 'include' });
+      const json = await res.json();
+      if (!res.ok) throw new Error(json.detail || 'Failed to load aging bucket details');
+      setAgingDetail(json as AgingProfileDetailsResponse);
+    } catch (e: any) {
+      setAgingDetailError(e?.message || 'Failed to load aging bucket details');
+    } finally {
+      setAgingDetailLoading(false);
+    }
+  };
 
   const completionRate = useMemo(() => {
     const rate = Number(stats?.completion_rate ?? 0);
@@ -89,57 +187,73 @@ export default function DashboardInteractive() {
   }, [stats?.completion_rate]);
 
   const closedTotal = useMemo(() => {
-    if (directorateData.length) {
-      return directorateData.reduce((acc, item) => acc + (item.closed ?? 0), 0);
-    }
     const total = stats?.total_findings ?? 0;
     return Math.max(0, Math.round((completionRate / 100) * total));
-  }, [directorateData, stats?.total_findings, completionRate]);
+  }, [stats?.total_findings, completionRate]);
 
   const openTotal = useMemo(() => {
-    if (directorateData.length) {
-      return directorateData.reduce((acc, item) => acc + (item.open ?? 0), 0);
-    }
     const total = stats?.total_findings ?? 0;
     return Math.max(total - closedTotal, 0);
-  }, [directorateData, stats?.total_findings, closedTotal]);
+  }, [stats?.total_findings, closedTotal]);
+
+  const [overviewRiskDeadlineData, setOverviewRiskDeadlineData] = useState<RiskScatterPoint[]>([]);
 
   const dueSoonCount = useMemo(() => {
-    return riskDeadlineData.filter((item) => item.status !== 'Closed' && item.days_remaining >= 0 && item.days_remaining <= 30).length;
-  }, [riskDeadlineData]);
+    return overviewRiskDeadlineData.filter((item) => item.status !== 'Closed' && item.days_remaining >= 0 && item.days_remaining <= 30).length;
+  }, [overviewRiskDeadlineData]);
+
+  const overviewDonutTotal = useMemo(() => overviewDonutData.reduce((acc, item) => acc + (item.value ?? 0), 0), [overviewDonutData]);
 
   const urgentCount = useMemo(() => {
-    const bucket = donutData.find((entry) => entry.name.toLowerCase().includes('<30'));
+    const bucket = overviewDonutData.find((entry) => entry.name.toLowerCase().includes('<30'));
     return bucket?.value ?? 0;
-  }, [donutData]);
+  }, [overviewDonutData]);
 
   const urgentShare = useMemo(() => {
-    const total = donutData.reduce((acc, item) => acc + (item.value ?? 0), 0);
-    if (!total) return 0;
-    return Math.min(100, Math.round((urgentCount / total) * 100));
-  }, [donutData, urgentCount]);
+    if (!overviewDonutTotal) return 0;
+    return Math.min(100, Math.round((urgentCount / overviewDonutTotal) * 100));
+  }, [overviewDonutTotal, urgentCount]);
+
+  const openDirectorateDetails = async (directorateName: string) => {
+    if (!directorateName) return;
+    setDirectorateDetailOpen(true);
+    setDirectorateDetailLoading(true);
+    setDirectorateDetailError(null);
+    setDirectorateDetail(null);
+    try {
+      const params = new URLSearchParams({ directorate: directorateName });
+      if (directorateFilters.startDate) params.set('start_date', directorateFilters.startDate);
+      if (directorateFilters.endDate) params.set('end_date', directorateFilters.endDate);
+      const res = await fetch(`${API_BASE}/api/v1/analytics/directorate-details?${params.toString()}`, { credentials: 'include' });
+      const json = await res.json();
+      if (!res.ok) throw new Error(json.detail || 'Failed to load directorate details');
+      setDirectorateDetail(json as DirectorateDetailsResponse);
+    } catch (e: any) {
+      setDirectorateDetailError(e?.message || 'Failed to load directorate details');
+    } finally {
+      setDirectorateDetailLoading(false);
+    }
+  };
 
   const highRiskShare = useMemo(() => {
     if (!openTotal) return 0;
     return Math.min(100, Math.round(((stats?.high_risk_open ?? 0) / openTotal) * 100));
   }, [openTotal, stats?.high_risk_open]);
 
-  const donutTotal = useMemo(() => donutData.reduce((acc, item) => acc + (item.value ?? 0), 0), [donutData]);
+  const headlineTotal = stats.total_findings;
 
-  const directorateOptions = useMemo(() => {
-    const unique = new Set<string>();
-    directorateData.forEach((item) => {
-      if (item?.name) unique.add(item.name);
-    });
-    return Array.from(unique).sort((a, b) => a.localeCompare(b));
-  }, [directorateData]);
-
-  const isFiltering = Boolean(startDate || endDate || status || directorate);
-  const headlineTotal = isFiltering && donutTotal ? donutTotal : stats.total_findings;
+  const buildParams = (filters: ChartFilterState) => {
+    const params = new URLSearchParams();
+    if (filters.startDate) params.set('start_date', filters.startDate);
+    if (filters.endDate) params.set('end_date', filters.endDate);
+    if (filters.status) params.set('status_filter', filters.status);
+    if (filters.directorate) params.set('directorate_filter', filters.directorate);
+    return params;
+  };
 
   const loadStats = async () => {
     try {
-      const res = await fetch(`${API_BASE}/api/v1/stats`);
+      const res = await fetch(`${API_BASE}/api/v1/stats`, { credentials: 'include' });
       const data = await res.json();
       setStats({
         total_findings: data?.total_findings ?? 0,
@@ -153,68 +267,48 @@ export default function DashboardInteractive() {
     }
   };
 
-  const loadMetrics = async (overrides?: Partial<{ startDate: string; endDate: string; status: string; directorate: string }>) => {
-    setLoading(true);
-    setError(null);
-    const currentFilters = {
-      startDate,
-      endDate,
-      status,
-      directorate,
-      ...overrides,
-    };
-    if (currentFilters.startDate && currentFilters.endDate && currentFilters.startDate > currentFilters.endDate) {
-      setError('Start date cannot be after end date.');
-      setLoading(false);
-      return;
-    }
-    const params = new URLSearchParams();
-    if (currentFilters.startDate) params.set('start_date', currentFilters.startDate);
-    if (currentFilters.endDate) params.set('end_date', currentFilters.endDate);
-    if (currentFilters.status) params.set('status_filter', currentFilters.status);
-    if (currentFilters.directorate) params.set('directorate_filter', currentFilters.directorate);
+  const loadOverviewMetrics = async () => {
     try {
-      const res = await fetch(`${API_BASE}/api/v1/metrics?${params.toString()}`);
+      const res = await fetch(`${API_BASE}/api/v1/metrics`, { credentials: 'include' });
       const json = await res.json();
       if (!res.ok) throw new Error(json.detail || 'Failed to load metrics');
       const donut = Object.entries(json.aging_buckets || {}).map(([name, value]: any) => ({ name, value }));
-      setDonutData(donut);
-      setError(null);
-    } catch (e: any) {
-      setError(e.message);
-    } finally {
-      setLoading(false);
+      setOverviewDonutData(donut);
+      const dirs = Object.keys(json.directorate_counts || {}).filter(Boolean).sort((a, b) => a.localeCompare(b));
+      setDirectorateOptions(dirs);
+    } catch {
+      setOverviewDonutData([]);
+      setDirectorateOptions([]);
     }
   };
 
-  const loadAnalytics = async () => {
-    setAnalyticsLoading(true);
-    setAnalyticsError(null);
+  const loadDonut = async (filters: ChartFilterState) => {
+    setDonutLoading(true);
+    setDonutError(null);
     try {
-      const [directorateRes, riskRes, picRes, trendRes, rootRes] = await Promise.all([
-        fetch(`${API_BASE}/api/v1/analytics/directorate-performance`),
-        fetch(`${API_BASE}/api/v1/analytics/risk-deadline`),
-        fetch(`${API_BASE}/api/v1/analytics/pic-workload`),
-        fetch(`${API_BASE}/api/v1/analytics/trends`),
-        fetch(`${API_BASE}/api/v1/analytics/root-causes`),
-      ]);
+      const params = buildParams(filters);
+      const res = await fetch(`${API_BASE}/api/v1/metrics?${params.toString()}`, { credentials: 'include' });
+      const json = await res.json();
+      if (!res.ok) throw new Error(json.detail || 'Failed to load aging profile');
+      const donut = Object.entries(json.aging_buckets || {}).map(([name, value]: any) => ({ name, value }));
+      setDonutData(donut);
+    } catch (e: any) {
+      setDonutError(e?.message || 'Failed to load aging profile');
+    } finally {
+      setDonutLoading(false);
+    }
+  };
 
-      if (!directorateRes.ok) throw new Error('Failed to load directorate performance');
-      if (!riskRes.ok) throw new Error('Failed to load risk vs deadline');
-      if (!picRes.ok) throw new Error('Failed to load PIC workload');
-      if (!trendRes.ok) throw new Error('Failed to load trends');
-      if (!rootRes.ok) throw new Error('Failed to load root causes');
-
-      const [directorateJson, riskJson, picJson, trendJson, rootJson] = await Promise.all([
-        directorateRes.json(),
-        riskRes.json(),
-        picRes.json(),
-        trendRes.json(),
-        rootRes.json(),
-      ]);
-
-      const mappedDirectorates: DirectoratePerformanceDatum[] = Array.isArray(directorateJson)
-        ? directorateJson.map((item: any) => ({
+  const loadDirectorates = async (filters: ChartFilterState) => {
+    setDirectorateLoading(true);
+    setDirectorateError(null);
+    try {
+      const params = buildParams(filters);
+      const res = await fetch(`${API_BASE}/api/v1/analytics/directorate-performance?${params.toString()}`, { credentials: 'include' });
+      const json = await res.json();
+      if (!res.ok) throw new Error(json.detail || 'Failed to load directorate performance');
+      const mapped: DirectoratePerformanceDatum[] = Array.isArray(json)
+        ? json.map((item: any) => ({
             name: item.directorate || 'Unassigned',
             value: Math.round(item.avg_aging ?? 0),
             open: item.open ?? 0,
@@ -223,10 +317,24 @@ export default function DashboardInteractive() {
             highRiskOpen: item.high_risk_open ?? 0,
           }))
         : [];
-      setDirectorateData(mappedDirectorates);
+      setDirectorateData(mapped);
+    } catch (e: any) {
+      setDirectorateError(e?.message || 'Failed to load directorate performance');
+    } finally {
+      setDirectorateLoading(false);
+    }
+  };
 
-      const mappedRisk: RiskScatterPoint[] = Array.isArray(riskJson)
-        ? riskJson.map((item: any) => ({
+  const loadRisk = async (filters: ChartFilterState) => {
+    setRiskLoading(true);
+    setRiskError(null);
+    try {
+      const params = buildParams(filters);
+      const res = await fetch(`${API_BASE}/api/v1/analytics/risk-deadline?${params.toString()}`, { credentials: 'include' });
+      const json = await res.json();
+      if (!res.ok) throw new Error(json.detail || 'Failed to load risk vs deadline');
+      const mapped: RiskScatterPoint[] = Array.isArray(json)
+        ? json.map((item: any) => ({
             finding_code: item.finding_code,
             directorate: item.directorate,
             risk_level: item.risk_level,
@@ -238,10 +346,27 @@ export default function DashboardInteractive() {
             assignment_name: item.assignment_name ?? null,
           }))
         : [];
-      setRiskDeadlineData(mappedRisk);
+      setRiskDeadlineData(mapped);
+      if (!filters.startDate && !filters.endDate && !filters.status && !filters.directorate) {
+        setOverviewRiskDeadlineData(mapped);
+      }
+    } catch (e: any) {
+      setRiskError(e?.message || 'Failed to load risk vs deadline');
+    } finally {
+      setRiskLoading(false);
+    }
+  };
 
-      const mappedPic: PicWorkloadDatum[] = Array.isArray(picJson)
-        ? picJson.map((item: any) => ({
+  const loadPic = async (filters: ChartFilterState) => {
+    setPicLoading(true);
+    setPicError(null);
+    try {
+      const params = buildParams(filters);
+      const res = await fetch(`${API_BASE}/api/v1/analytics/pic-workload?${params.toString()}`, { credentials: 'include' });
+      const json = await res.json();
+      if (!res.ok) throw new Error(json.detail || 'Failed to load PIC workload');
+      const mapped: PicWorkloadDatum[] = Array.isArray(json)
+        ? json.map((item: any) => ({
             pic: item.pic || 'Unassigned',
             open: item.open ?? 0,
             closed: item.closed ?? 0,
@@ -249,16 +374,45 @@ export default function DashboardInteractive() {
             nearest_deadline: item.nearest_deadline ?? null,
           }))
         : [];
-      setPicWorkloadData(mappedPic);
+      setPicWorkloadData(mapped);
+    } catch (e: any) {
+      setPicError(e?.message || 'Failed to load PIC workload');
+    } finally {
+      setPicLoading(false);
+    }
+  };
 
-      const mappedTrends: TrendDatum[] = Array.isArray(trendJson)
-        ? trendJson.map((item: any) => ({
+  const loadTrends = async (filters: ChartFilterState) => {
+    setTrendLoading(true);
+    setTrendError(null);
+    try {
+      const params = buildParams(filters);
+      const res = await fetch(`${API_BASE}/api/v1/analytics/trends?${params.toString()}`, { credentials: 'include' });
+      const json = await res.json();
+      if (!res.ok) throw new Error(json.detail || 'Failed to load trends');
+      const mapped: TrendDatum[] = Array.isArray(json)
+        ? json.map((item: any) => ({
             period: item.period,
             opened: item.opened ?? 0,
             closed: item.closed ?? 0,
           }))
         : [];
-      setTrendData(mappedTrends);
+      setTrendData(mapped);
+    } catch (e: any) {
+      setTrendError(e?.message || 'Failed to load trends');
+    } finally {
+      setTrendLoading(false);
+    }
+  };
+
+  const loadRootCauses = async (filters: ChartFilterState) => {
+    setRootLoading(true);
+    setRootError(null);
+    try {
+      const params = buildParams(filters);
+      const res = await fetch(`${API_BASE}/api/v1/analytics/root-causes?${params.toString()}`, { credentials: 'include' });
+      const json = await res.json();
+      if (!res.ok) throw new Error(json.detail || 'Failed to load root causes');
 
       const toSection = (title: string, items: any[], key: string): RootCauseSectionData => ({
         title,
@@ -267,27 +421,54 @@ export default function DashboardInteractive() {
           .filter((entry) => entry.value > 0),
       });
 
-      const sections: RootCauseSectionData[] = rootJson
+      const sections: RootCauseSectionData[] = json
         ? [
-            toSection('Origins', rootJson.by_origin || [], 'origin'),
-            toSection('Issue Categories', rootJson.by_issue_category || [], 'issue_category'),
-            toSection('Recommendation Categories', rootJson.by_recommendation_category || [], 'recommendation_category'),
+            toSection('Recommendation Categories', json.by_recommendation_category || [], 'recommendation_category'),
           ].filter((section) => section.items.length > 0)
         : [];
       setRootCauseData(sections);
     } catch (e: any) {
-      setAnalyticsError(e?.message || 'Failed to load analytics');
+      setRootError(e?.message || 'Failed to load root causes');
     } finally {
-      setAnalyticsLoading(false);
+      setRootLoading(false);
     }
   };
 
   useEffect(() => {
     loadStats();
-    loadMetrics();
-    loadAnalytics();
+    loadOverviewMetrics();
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
+
+  useEffect(() => {
+    loadDonut(donutFilters);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [donutFilters]);
+
+  useEffect(() => {
+    loadDirectorates(directorateFilters);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [directorateFilters]);
+
+  useEffect(() => {
+    loadRisk(riskFilters);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [riskFilters]);
+
+  useEffect(() => {
+    loadPic(picFilters);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [picFilters]);
+
+  useEffect(() => {
+    loadTrends(trendFilters);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [trendFilters]);
+
+  useEffect(() => {
+    loadRootCauses(rootCauseFilters);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [rootCauseFilters]);
 
   const handleExport = async () => {
     if (exporting) return;
@@ -295,7 +476,7 @@ export default function DashboardInteractive() {
     try {
       exportDashboardToExcel({
         stats,
-        filters: { startDate, endDate, status, directorate },
+        filters: {},
         donutData,
         directorateData,
         riskDeadlineData,
@@ -334,58 +515,11 @@ export default function DashboardInteractive() {
             </div>
           </div>
           <div className="rounded-3xl bg-white/90 p-6 backdrop-blur space-y-6">
-            <div className="space-y-3">
-              <div className="flex flex-wrap items-center gap-2 text-xs font-medium text-brand-navy/70">
-                <span className={`flex items-center gap-2 rounded-full px-3 py-1 ${isFiltering ? 'bg-brand-red/10 text-brand-red' : 'bg-emerald-100 text-emerald-700'}`}>
-                  <span className={`h-2 w-2 rounded-full ${isFiltering ? 'bg-brand-red animate-pulse' : 'bg-emerald-500'}`} />
-                  {isFiltering ? 'Filters active' : 'Showing full dataset'}
-                </span>
-                <span>Fine-tune the analysis with the filters below:</span>
-              </div>
-              <div className="grid grid-cols-1 gap-3 md:grid-cols-2 lg:grid-cols-4">
-                <input type="date" className="w-full rounded-xl border border-brand-navy/10 px-3 py-2 text-sm text-brand-navy focus:outline-none focus:ring-2 focus:ring-brand-navy/40" value={startDate} onChange={(e) => setStartDate(e.target.value)} placeholder="Start Date" />
-                <input type="date" className="w-full rounded-xl border border-brand-navy/10 px-3 py-2 text-sm text-brand-navy focus:outline-none focus:ring-2 focus:ring-brand-navy/40" value={endDate} onChange={(e) => setEndDate(e.target.value)} placeholder="End Date" />
-                <select className="w-full rounded-xl border border-brand-navy/10 px-3 py-2 text-sm text-brand-navy focus:outline-none focus:ring-2 focus:ring-brand-navy/40" value={status} onChange={(e) => setStatus(e.target.value)}>
-                  <option value="">All Statuses</option>
-                  <option value="Open">Open</option>
-                  <option value="Closed">Closed</option>
-                </select>
-                <input className="w-full rounded-xl border border-brand-navy/10 px-3 py-2 text-sm text-brand-navy focus:outline-none focus:ring-2 focus:ring-brand-navy/40" placeholder="Directorate" list="dashboard-directorate-options" value={directorate} onChange={(e) => setDirectorate(e.target.value)} />
-              </div>
-              <div className="flex flex-wrap items-center gap-3">
-                <Button onClick={() => { loadMetrics(); loadAnalytics(); }}>Apply</Button>
-                <Button
-                  variant="secondary"
-                  onClick={() => {
-                    setStartDate("");
-                    setEndDate("");
-                    setStatus("");
-                    setDirectorate("");
-                    loadStats();
-                    loadMetrics({ startDate: "", endDate: "", status: "", directorate: "" });
-                    setError(null);
-                    loadAnalytics();
-                  }}
-                >
-                  Reset
-                </Button>
-                <Button
-                  variant="secondary"
-                  onClick={handleExport}
-                  disabled={exporting}
-                >
-                  {exporting ? "Exporting..." : "Export Excel"}
-                </Button>
-                {error && <div className="text-sm text-red-600">{error}</div>}
-                {analyticsError && <div className="text-sm text-red-600">{analyticsError}</div>}
-              </div>
-              {directorateOptions.length > 0 && (
-                <datalist id="dashboard-directorate-options">
-                  {directorateOptions.map((name) => (
-                    <option key={name} value={name} />
-                  ))}
-                </datalist>
-              )}
+            <div className="flex flex-wrap items-center justify-between gap-3">
+              <div className="text-xs font-medium text-brand-navy/70">Overview snapshot (unfiltered)</div>
+              <Button variant="secondary" onClick={handleExport} disabled={exporting}>
+                {exporting ? "Exporting..." : "Export Excel"}
+              </Button>
             </div>
             <div className="grid grid-cols-1 gap-4 md:grid-cols-2 lg:grid-cols-2">
               <Card className="relative overflow-hidden bg-white shadow-none">
@@ -401,14 +535,8 @@ export default function DashboardInteractive() {
                     </div>
                   </div>
                   <div className="flex flex-wrap items-center gap-4 text-xs text-slate-500">
-                    {isFiltering ? (
-                      <span>Showing filtered snapshot</span>
-                    ) : (
-                      <>
-                        <span>Closed: <span className="font-semibold text-brand-navy">{closedTotal}</span></span>
-                        <span>Completion: <span className="font-semibold text-brand-navy">{completionRate}%</span></span>
-                      </>
-                    )}
+                    <span>Closed: <span className="font-semibold text-brand-navy">{closedTotal}</span></span>
+                    <span>Completion: <span className="font-semibold text-brand-navy">{completionRate}%</span></span>
                   </div>
                 </div>
               </Card>
@@ -432,61 +560,305 @@ export default function DashboardInteractive() {
             </div>
             <div className="grid grid-cols-1 gap-4 lg:grid-cols-2">
               <div className="relative">
-                {analyticsLoading && (
+                {directorateLoading && (
                   <div className="pointer-events-none absolute inset-0 z-10">
                     <div className="h-full w-full animate-pulse rounded-2xl bg-gradient-to-br from-slate-100/80 to-slate-200/60" />
                   </div>
                 )}
-                <DirectorateBar data={directorateData} />
+                <DirectorateBar
+                  data={directorateData}
+                  onSelectDirectorate={openDirectorateDetails}
+                  filtersSlot={
+                    <ChartInlineFilters
+                      value={directorateFilters}
+                      onChange={setDirectorateFilters}
+                      directorateOptions={directorateOptions}
+                      showDirectorate={false}
+                      showStatus={false}
+                      showDates
+                    />
+                  }
+                />
+                {directorateError && <div className="mt-2 text-sm text-red-600">{directorateError}</div>}
               </div>
               <div className="relative">
-                {loading && (
+                {donutLoading && (
                   <div className="pointer-events-none absolute inset-0 z-10">
                     <div className="h-full w-full animate-pulse rounded-2xl bg-gradient-to-br from-slate-100/80 to-slate-200/60" />
                   </div>
                 )}
-                <AgingDonut data={donutData} />
+                <AgingDonut
+                  data={donutData}
+                  onSelectBucket={openAgingBucketDetails}
+                  filtersSlot={
+                    <ChartInlineFilters
+                      value={donutFilters}
+                      onChange={setDonutFilters}
+                      directorateOptions={directorateOptions}
+                      showDirectorate
+                      showStatus
+                      showDates
+                    />
+                  }
+                />
+                {donutError && <div className="mt-2 text-sm text-red-600">{donutError}</div>}
               </div>
             </div>
             <div className="grid grid-cols-1 gap-4">
               <div className="relative">
-                {analyticsLoading && (
+                {riskLoading && (
                   <div className="pointer-events-none absolute inset-0 z-10">
                     <div className="h-full w-full animate-pulse rounded-2xl bg-gradient-to-br from-slate-100/80 to-slate-200/60" />
                   </div>
                 )}
-                <RiskDeadlineScatter data={riskDeadlineData} />
+                <RiskDeadlineScatter
+                  data={riskDeadlineData}
+                  filtersSlot={
+                    <ChartInlineFilters
+                      value={riskFilters}
+                      onChange={setRiskFilters}
+                      directorateOptions={directorateOptions}
+                      showDirectorate
+                      showStatus
+                      showDates
+                    />
+                  }
+                />
+                {riskError && <div className="mt-2 text-sm text-red-600">{riskError}</div>}
               </div>
             </div>
             <div className="grid grid-cols-1 gap-4 lg:grid-cols-2">
               <div className="relative">
-                {analyticsLoading && (
+                {picLoading && (
                   <div className="pointer-events-none absolute inset-0 z-10">
                     <div className="h-full w-full animate-pulse rounded-2xl bg-gradient-to-br from-slate-100/80 to-slate-200/60" />
                   </div>
                 )}
-                <PicWorkloadChart data={picWorkloadData} />
+                <PicWorkloadChart
+                  data={picWorkloadData}
+                  filtersSlot={
+                    <ChartInlineFilters
+                      value={picFilters}
+                      onChange={setPicFilters}
+                      directorateOptions={directorateOptions}
+                      showDirectorate
+                      showStatus
+                      showDates
+                    />
+                  }
+                />
+                {picError && <div className="mt-2 text-sm text-red-600">{picError}</div>}
               </div>
               <div className="relative">
-                {analyticsLoading && (
+                {trendLoading && (
                   <div className="pointer-events-none absolute inset-0 z-10">
                     <div className="h-full w-full animate-pulse rounded-2xl bg-gradient-to-br from-slate-100/80 to-slate-200/60" />
                   </div>
                 )}
-                <TrendsAreaChart data={trendData} />
+                <TrendsAreaChart
+                  data={trendData}
+                  filtersSlot={
+                    <ChartInlineFilters
+                      value={trendFilters}
+                      onChange={setTrendFilters}
+                      directorateOptions={directorateOptions}
+                      showDirectorate
+                      showStatus
+                      showDates
+                    />
+                  }
+                />
+                {trendError && <div className="mt-2 text-sm text-red-600">{trendError}</div>}
               </div>
             </div>
             <div className="relative">
-              {analyticsLoading && (
+              {rootLoading && (
                 <div className="pointer-events-none absolute inset-0 z-10">
                   <div className="h-full w-full animate-pulse rounded-2xl bg-gradient-to-br from-slate-100/80 to-slate-200/60" />
                 </div>
               )}
-              <RootCauseBreakdown data={rootCauseData} />
+              <RootCauseBreakdown
+                data={rootCauseData}
+                filtersSlot={
+                  <ChartInlineFilters
+                    value={rootCauseFilters}
+                    onChange={setRootCauseFilters}
+                    directorateOptions={directorateOptions}
+                    showDirectorate
+                    showStatus
+                    showDates
+                  />
+                }
+              />
+              {rootError && <div className="mt-2 text-sm text-red-600">{rootError}</div>}
             </div>
           </div>
         </div>
       </section>
+
+      {directorateDetailOpen && (
+        <div className="fixed inset-0 z-50 flex items-center justify-center px-4 py-6">
+          <button
+            className="absolute inset-0 bg-slate-950/40 backdrop-blur-sm"
+            onClick={() => setDirectorateDetailOpen(false)}
+            aria-label="Close"
+          />
+          <div className="relative w-full max-w-5xl overflow-hidden rounded-3xl bg-white shadow-2xl">
+            <div className="flex items-start justify-between gap-4 border-b border-slate-100 px-6 py-5">
+              <div>
+                <p className="text-xs uppercase tracking-[0.3em] text-slate-400">Directorate Drill-down</p>
+                <h3 className="mt-1 text-lg font-semibold text-brand-navy">
+                  {formatDirectorateLabel(directorateDetail?.directorate || '') || 'Directorate Details'}
+                </h3>
+                {directorateDetail?.open_findings != null && (
+                  <p className="mt-1 text-sm text-slate-500">Open findings: <span className="font-semibold text-brand-navy">{directorateDetail.open_findings}</span></p>
+                )}
+              </div>
+              <Button variant="secondary" onClick={() => setDirectorateDetailOpen(false)}>Close</Button>
+            </div>
+
+            <div className="max-h-[75vh] overflow-y-auto px-6 py-5">
+              {directorateDetailLoading && (
+                <div className="rounded-2xl bg-slate-50 p-6 text-sm text-slate-600">Loading details…</div>
+              )}
+              {directorateDetailError && (
+                <div className="rounded-2xl bg-red-50 p-6 text-sm text-red-700">{directorateDetailError}</div>
+              )}
+
+              {!!directorateDetail && !directorateDetailLoading && !directorateDetailError && (
+                <div className="grid grid-cols-1 gap-4 lg:grid-cols-2">
+                  <Card className="bg-white shadow-none">
+                    <div className="space-y-3">
+                      <div className="flex items-center justify-between">
+                        <h4 className="text-sm font-semibold text-brand-navy">PIC involved</h4>
+                        <p className="text-xs text-slate-500">Sorted by open findings</p>
+                      </div>
+                      <div className="space-y-2">
+                        {(directorateDetail.pics || []).slice(0, 30).map((pic) => (
+                          <div key={pic.pic} className="flex items-center justify-between rounded-xl bg-slate-50 px-3 py-2">
+                            <div className="min-w-0">
+                              <p className="truncate text-sm font-medium text-brand-navy">{pic.pic}</p>
+                              <p className="text-xs text-slate-500">Avg: {pic.avg_aging}d · Max: {pic.max_aging}d</p>
+                            </div>
+                            <div className="flex items-center gap-2 text-xs">
+                              <span className="rounded-full bg-brand-navy/10 px-2 py-0.5 text-brand-navy">Open {pic.open_findings}</span>
+                              {pic.high_risk_open > 0 && (
+                                <span className="rounded-full bg-brand-red/10 px-2 py-0.5 text-brand-red">HR {pic.high_risk_open}</span>
+                              )}
+                            </div>
+                          </div>
+                        ))}
+                        {(directorateDetail.pics || []).length > 30 && (
+                          <p className="text-xs text-slate-500">Showing top 30 PICs.</p>
+                        )}
+                      </div>
+                    </div>
+                  </Card>
+
+                  <Card className="bg-white shadow-none">
+                    <div className="space-y-3">
+                      <div className="flex items-center justify-between">
+                        <h4 className="text-sm font-semibold text-brand-navy">Open findings (aging)</h4>
+                        <p className="text-xs text-slate-500">Sorted by aging desc</p>
+                      </div>
+                      <div className="space-y-2">
+                        {(directorateDetail.findings || []).slice(0, 25).map((f) => (
+                          <div key={f.finding_code} className="rounded-xl border border-slate-100 bg-white p-3">
+                            <div className="flex items-start justify-between gap-3">
+                              <div className="min-w-0">
+                                <p className="text-sm font-semibold text-brand-navy">{f.finding_code}</p>
+                                <p className="mt-1 line-clamp-2 text-xs text-slate-600">{f.issue_title || '-'}</p>
+                                <p className="mt-2 text-xs text-slate-500">PIC: {(f.pics || []).join(', ') || 'Unassigned'}</p>
+                              </div>
+                              <div className="shrink-0 text-right">
+                                <p className="text-sm font-semibold text-brand-navy">{f.aging_days}d</p>
+                                {f.risk_level && (
+                                  <p className={`mt-1 text-xs font-medium ${f.risk_level === 'High' ? 'text-brand-red' : 'text-slate-500'}`}>{f.risk_level}</p>
+                                )}
+                              </div>
+                            </div>
+                          </div>
+                        ))}
+                        {(directorateDetail.findings || []).length > 25 && (
+                          <p className="text-xs text-slate-500">Showing 25 oldest findings.</p>
+                        )}
+                      </div>
+                    </div>
+                  </Card>
+                </div>
+              )}
+            </div>
+          </div>
+        </div>
+      )}
+
+      {agingDetailOpen && (
+        <div className="fixed inset-0 z-50 flex items-center justify-center px-4 py-6">
+          <button
+            className="absolute inset-0 bg-slate-950/40 backdrop-blur-sm"
+            onClick={() => setAgingDetailOpen(false)}
+            aria-label="Close"
+          />
+          <div className="relative w-full max-w-5xl overflow-hidden rounded-3xl bg-white shadow-2xl">
+            <div className="flex items-start justify-between gap-4 border-b border-slate-100 px-6 py-5">
+              <div>
+                <p className="text-xs uppercase tracking-[0.3em] text-slate-400">Aging Profile Drill-down</p>
+                <h3 className="mt-1 text-lg font-semibold text-brand-navy">{agingDetail?.bucket || 'Bucket Details'}</h3>
+                {agingDetail?.total != null && (
+                  <p className="mt-1 text-sm text-slate-500">
+                    Items in bucket: <span className="font-semibold text-brand-navy">{agingDetail.total}</span>
+                    {donutFilters.status ? <span> · Status: <span className="font-semibold text-brand-navy">{donutFilters.status}</span></span> : null}
+                    {donutFilters.directorate ? <span> · Directorate: <span className="font-semibold text-brand-navy">{formatDirectorateLabel(donutFilters.directorate)}</span></span> : null}
+                  </p>
+                )}
+              </div>
+              <Button variant="secondary" onClick={() => setAgingDetailOpen(false)}>Close</Button>
+            </div>
+
+            <div className="max-h-[75vh] overflow-y-auto px-6 py-5">
+              {agingDetailLoading && (
+                <div className="rounded-2xl bg-slate-50 p-6 text-sm text-slate-600">Loading details…</div>
+              )}
+              {agingDetailError && (
+                <div className="rounded-2xl bg-red-50 p-6 text-sm text-red-700">{agingDetailError}</div>
+              )}
+
+              {!!agingDetail && !agingDetailLoading && !agingDetailError && (
+                <div className="space-y-3">
+                  <div className="rounded-2xl border border-slate-100 bg-white">
+                    <div className="grid grid-cols-12 gap-2 border-b border-slate-100 px-4 py-3 text-xs font-semibold text-slate-500">
+                      <div className="col-span-2">Finding</div>
+                      <div className="col-span-3">Directorate</div>
+                      <div className="col-span-4">Title</div>
+                      <div className="col-span-1 text-right">Remain</div>
+                      <div className="col-span-1 text-right">Aging</div>
+                      <div className="col-span-1">Status</div>
+                    </div>
+                    <div className="divide-y divide-slate-100">
+                      {(agingDetail.items || []).map((it) => (
+                        <div key={it.finding_code} className="grid grid-cols-12 gap-2 px-4 py-3 text-sm">
+                          <div className="col-span-2 font-semibold text-brand-navy">{it.finding_code}</div>
+                          <div className="col-span-3 text-slate-700">{formatDirectorateLabel(it.directorate || '') || '-'}</div>
+                          <div className="col-span-4 text-slate-600">
+                            <div className="line-clamp-2">{it.issue_title || '-'}</div>
+                            <div className="mt-1 text-xs text-slate-500">PIC: {it.pic_name || (Array.isArray(it.pic_details) ? it.pic_details.map((d: any) => d?.name).filter(Boolean).join(', ') : '-') || '-'}</div>
+                          </div>
+                          <div className="col-span-1 text-right font-semibold text-brand-navy">{(it.remaining_days ?? '-') as any}</div>
+                          <div className="col-span-1 text-right text-slate-700">{it.aging_days ?? '-'}</div>
+                          <div className="col-span-1 text-slate-700">{it.status || '-'}</div>
+                        </div>
+                      ))}
+                    </div>
+                  </div>
+                  {agingDetail.total > (agingDetail.items?.length || 0) && (
+                    <p className="text-xs text-slate-500">Showing first {agingDetail.items?.length || 0} items (limit {agingDetail.limit}).</p>
+                  )}
+                </div>
+              )}
+            </div>
+          </div>
+        </div>
+      )}
     </div>
   );
 }

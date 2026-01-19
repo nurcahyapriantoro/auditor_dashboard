@@ -1,6 +1,7 @@
 "use client";
 import FindingsTable from "../../components/FindingsTable";
 import HeaderBar from "../../components/Header";
+import AuthGate from "../../components/AuthGate";
 import { useEffect, useMemo, useState } from "react";
 import Button from "../../components/ui/Button";
 import Card from "../../components/ui/Card";
@@ -52,7 +53,7 @@ export default function FindingsPage() {
   useEffect(() => {
     const loadFilters = async () => {
       try {
-        const res = await fetch(`${API_BASE}/api/v1/findings/filter-options`);
+        const res = await fetch(`${API_BASE}/api/v1/findings/filter-options`, { credentials: 'include' });
         if (!res.ok) {
           throw new Error("Failed to load filter options");
         }
@@ -122,6 +123,7 @@ export default function FindingsPage() {
 
   return (
     <div className="space-y-6">
+      <AuthGate />
       <HeaderBar />
       <div className="wide-container px-4 md:px-6 space-y-6">
         <div className="grid gap-6 lg:grid-cols-[minmax(0,1.1fr)_minmax(0,0.9fr)] xl:grid-cols-[minmax(0,1.2fr)_minmax(0,0.8fr)]">

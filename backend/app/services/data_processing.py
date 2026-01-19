@@ -63,27 +63,66 @@ DIRECTORATE_KEYWORDS: dict[str, list[str]] = {
         "VP ICT",
         "Manager ICT Business Solution",
     ],
-    "Fungsi Korporat & Pendukung Lainnya": [
+    "Entitas Anak Perusahaan": [
+        "Fungsi Korporat & Pendukung Lainnya",
         "Corporate Secretary",
         "VP HSSE",
         "Manager Shipping Safety Assurance & Crisis Management Planning",
         "VP Legal Counsel",
         "VP Digitalization & Buss. Transformation",
         "Managing Director PIS APAC",
-    ],
-    "Entitas Anak Perusahaan": [
         "PT Pertamina Energy Terminal",
         "PT Pertamina Port & Logistics",
         "PT Pertamina Marine Solution",
     ],
 }
 
-_DIRECTORATE_KEYWORDS_LOWER: dict[str, list[str]] = {
-    group: [keyword.lower() for keyword in keywords]
+_ABBREVIATION_TOKENS: dict[str, str] = {
+    "opt": "optimization",
+    "perf": "performance",
+    "apac": "asia pacific",
+    "buss": "business",
+}
+
+_NORMALIZE_STOPWORDS: set[str] = {
+    "pt",
+    "tbk",
+    "persero",
+}
+
+
+def _normalize_match_text(value: str) -> str:
+    if not value:
+        return ""
+    text = str(value).strip().lower()
+    if not text:
+        return ""
+    text = text.replace("&", " and ")
+    text = re.sub(r"[^a-z0-9]+", " ", text)
+    tokens = []
+    for token in text.split():
+        if not token:
+            continue
+        expanded = _ABBREVIATION_TOKENS.get(token, token)
+        for expanded_token in expanded.split():
+            if expanded_token and expanded_token not in _NORMALIZE_STOPWORDS:
+                tokens.append(expanded_token)
+    return " ".join(tokens)
+
+
+_DIRECTORATE_GROUP_BY_NORMALIZED: dict[str, str] = {
+    _normalize_match_text(group): group
+    for group in DIRECTORATE_KEYWORDS.keys()
+}
+
+_DIRECTORATE_KEYWORDS_NORMALIZED: dict[str, list[str]] = {
+    group: [_normalize_match_text(keyword) for keyword in keywords]
     for group, keywords in DIRECTORATE_KEYWORDS.items()
 }
 
-PIC_CODE_PREFIX = re.compile(r"^(?:[A-Z]{1,6}(?:\.\d{1,6})+|[A-Z]{1,6}\d{2,6})(?:\s*[-\u2013\u2014:]*)", re.ASCII)
+OTHER_DIRECTORATE_GROUP = "Others"
+
+PIC_CODE_PREFIX = re.compile(r"^(?:[A-Z]{1,6}(?:\.\d{1,6})+|[A-Z]{1,6}\d{1,6})(?:\s*[-\u2013\u2014:]*)", re.ASCII)
 
 
 def _strip_pic_code(value: Any, allow_split: bool = False) -> str:
@@ -126,27 +165,45 @@ def _infer_directorate_from_pic(pic_value: Optional[str], existing_directorate: 
     pic_text = _to_clean_string(pic_value)
     existing_text = _to_clean_string(existing_directorate)
 
-    if pic_text:
-        lowered_pic = pic_text.lower()
-        for group, keywords in _DIRECTORATE_KEYWORDS_LOWER.items():
+    def _match_group(source_text: str) -> Optional[str]:
+        if not source_text:
+            return None
+        normalized = _normalize_match_text(source_text)
+        if not normalized:
+            return None
+
+        direct_group = _DIRECTORATE_GROUP_BY_NORMALIZED.get(normalized)
+        if direct_group:
+            return direct_group
+
+        for group, keywords in _DIRECTORATE_KEYWORDS_NORMALIZED.items():
             for keyword in keywords:
-                if keyword and keyword in lowered_pic:
+                if keyword and keyword in normalized:
                     return group
-    if existing_text:
-        return existing_text
-    return "Uncategorized"
+        return None
+
+    matched = _match_group(pic_text)
+    if matched:
+        return matched
+
+    matched = _match_group(existing_text)
+    if matched:
+        return matched
+
+    # If it doesn't fit any configured grouping, bucket it into 'Others'.
+    return OTHER_DIRECTORATE_GROUP
 
 
 def _determine_quarter_cutoff(reference_date: date) -> date:
     month = reference_date.month
     year = reference_date.year
     if month <= 3:
-        return date(year - 1, 12, 31)
-    if month <= 6:
         return date(year, 3, 31)
-    if month <= 9:
+    if month <= 6:
         return date(year, 6, 30)
-    return date(year, 9, 30)
+    if month <= 9:
+        return date(year, 9, 30)
+    return date(year, 12, 31)
 
 
 def _clean_and_normalize_df(df: pd.DataFrame) -> pd.DataFrame:

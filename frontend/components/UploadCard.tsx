@@ -4,6 +4,7 @@ import Toast from './ui/Toast';
 import Skeleton from './ui/Skeleton';
 import Button from './ui/Button';
 import { UploadCloud, CheckCircle, AlertCircle } from 'lucide-react';
+import * as XLSX from 'xlsx-js-style';
 
 export default function UploadCard({ apiBase }: { apiBase: string }) {
   const [progress, setProgress] = useState<number>(0);
@@ -16,11 +17,7 @@ export default function UploadCard({ apiBase }: { apiBase: string }) {
   const inputRef = useRef<HTMLInputElement | null>(null);
 
   const MAX_SIZE = 5 * 1024 * 1024; // 5 MB
-  const ALLOWED_TYPES = [
-    'text/csv',
-    'application/vnd.ms-excel',
-    'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet',
-  ];
+  const EXPECTED_SHEET_NAME = 'Ideagen Internal Audit export d';
 
   const resetState = () => {
     setProgress(0);
@@ -31,9 +28,10 @@ export default function UploadCard({ apiBase }: { apiBase: string }) {
   };
 
   const validateFile = (file: File) => {
-    if (!ALLOWED_TYPES.includes(file.type)) {
+    const name = (file.name || '').toLowerCase();
+    if (!name.endsWith('.xlsx')) {
       setToastType('error');
-      setMessage('Unsupported file format. Please use .csv or .xlsx.');
+      setMessage('Unsupported file format. Please use .xlsx.');
       return false;
     }
     if (file.size > MAX_SIZE) {
@@ -42,6 +40,25 @@ export default function UploadCard({ apiBase }: { apiBase: string }) {
       return false;
     }
     return true;
+  };
+
+  const validateSheetName = async (file: File) => {
+    try {
+      const buf = await file.arrayBuffer();
+      const wb = XLSX.read(buf, { type: 'array' });
+      const sheetNames: string[] = Array.isArray((wb as any).SheetNames) ? (wb as any).SheetNames : [];
+      if (!sheetNames.includes(EXPECTED_SHEET_NAME)) {
+        const list = sheetNames.length ? `Found: ${sheetNames.join(', ')}` : 'No sheets detected.';
+        setToastType('error');
+        setMessage(`Invalid sheet name. Expected '${EXPECTED_SHEET_NAME}'. ${list}`);
+        return false;
+      }
+      return true;
+    } catch {
+      setToastType('error');
+      setMessage('Could not read the Excel file. Please re-export from the ACC template and try again.');
+      return false;
+    }
   };
 
   const uploadSelectedFile = async () => {
@@ -57,6 +74,7 @@ export default function UploadCard({ apiBase }: { apiBase: string }) {
       const res = await fetch(`${apiBase}/api/v1/upload`, {
         method: 'POST',
         body: form,
+         credentials: 'include',
       });
       setProgress(80);
       const json = await res.json();
@@ -88,6 +106,12 @@ export default function UploadCard({ apiBase }: { apiBase: string }) {
       resetState();
       return;
     }
+
+    if (!(await validateSheetName(file))) {
+      resetState();
+      return;
+    }
+
     setSelectedFile(file);
     setFileName(file.name);
     setToastType('info');
@@ -104,6 +128,12 @@ export default function UploadCard({ apiBase }: { apiBase: string }) {
       resetState();
       return;
     }
+
+    if (!(await validateSheetName(file))) {
+      resetState();
+      return;
+    }
+
     setSelectedFile(file);
     setFileName(file.name);
     setToastType('info');
@@ -129,10 +159,10 @@ export default function UploadCard({ apiBase }: { apiBase: string }) {
         onDragLeave={onDragLeave}
         onDrop={onDrop}
       >
-        <input ref={inputRef} type="file" accept=".csv,.xlsx" className="hidden" onChange={onFileChange} />
+        <input ref={inputRef} type="file" accept=".xlsx" className="hidden" onChange={onFileChange} />
         <UploadCloud size={40} className="text-brand-navy mb-3" />
         <span className="text-slate-600 font-medium">Drag & drop or click to select a file</span>
-        <span className="text-slate-400 text-xs mt-1">Formats: .XLSX or .CSV • Maximum 5 MB</span>
+        <span className="text-slate-400 text-xs mt-1">Format: .XLSX • Sheet: {EXPECTED_SHEET_NAME} • Max 5 MB</span>
       </label>
       <div className="mt-4 flex flex-col items-center gap-2">
         <Button variant="secondary" onClick={() => inputRef.current?.click()} className="animate-slide-in">
@@ -165,8 +195,7 @@ export default function UploadCard({ apiBase }: { apiBase: string }) {
         </div>
       )}
       <p className="mt-4 text-xs text-slate-500 max-w-md mx-auto">
-        Template columns: Finding Code, Directorate, PIC Name (optional), Issue Title, Risk Level, Status, Finding Date, Deadline (optional).
-        Use YYYY-MM-DD for all date columns.
+        Only .xlsx is accepted. The worksheet name must be exactly <span className="font-semibold">{EXPECTED_SHEET_NAME}</span>.
       </p>
       {!loading && !fileName && (
         <div className="mt-4 flex items-center justify-center gap-2 text-sm text-slate-500 animate-slide-in">

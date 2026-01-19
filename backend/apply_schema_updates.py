@@ -26,12 +26,12 @@ def _determine_quarter_cutoff(reference_date: date) -> date:
     month = reference_date.month
     year = reference_date.year
     if month <= 3:
-        return date(year - 1, 12, 31)
-    if month <= 6:
         return date(year, 3, 31)
-    if month <= 9:
+    if month <= 6:
         return date(year, 6, 30)
-    return date(year, 9, 30)
+    if month <= 9:
+        return date(year, 9, 30)
+    return date(year, 12, 31)
 
 
 def run():

@@ -7,9 +7,10 @@ import { useEffect, useState } from 'react';
 const API_BASE = process.env.NEXT_PUBLIC_API_BASE || "http://localhost:8000";
 
 const NAV_ITEMS = [
-  { href: '/', label: 'Dashboard' },
+  { href: '/dashboard', label: 'Dashboard' },
   { href: '/upload', label: 'Upload' },
   { href: '/findings', label: 'Findings' },
+  { href: '/docs/charts', label: 'Chart Guide' },
 ];
 
 export default function HeaderBar() {
@@ -20,7 +21,7 @@ export default function HeaderBar() {
     let isMounted = true;
     async function loadStatsTimestamp() {
       try {
-        const res = await fetch(`${API_BASE}/api/v1/stats`, { cache: 'no-store' });
+        const res = await fetch(`${API_BASE}/api/v1/stats`, { cache: 'no-store', credentials: 'include' });
         const data = await res.json();
         if (!isMounted) return;
         if (data?.last_updated_at) {
@@ -63,7 +64,7 @@ export default function HeaderBar() {
               Audit Monitoring Center
             </h2>
             <p className="text-sm lg:text-base text-white/85 max-w-2xl leading-relaxed">
-              Integrate audit intelligence into Pertamina's visual identity. Monitor all assignments comprehensively through an interactive Command Center designed for executive decision-making.
+              Integrate audit intelligence into Pertamina&apos;s visual identity. Monitor all assignments comprehensively through an interactive Command Center designed for executive decision-making.
             </p>
           </div>
           <div className="grid sm:grid-cols-2 gap-4 w-full lg:w-auto">

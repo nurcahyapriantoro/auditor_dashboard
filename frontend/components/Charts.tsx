@@ -1,4 +1,5 @@
 "use client";
+import type { ReactNode } from 'react';
 import { Inbox } from 'lucide-react';
 import {
   ResponsiveContainer,
@@ -60,7 +61,15 @@ type RootCauseSection = {
   items: { label: string; value: number }[];
 };
 
-export function AgingDonut({ data }: { data: { name: string; value: number }[] }) {
+export function AgingDonut({
+  data,
+  onSelectBucket,
+  filtersSlot,
+}: {
+  data: { name: string; value: number }[];
+  onSelectBucket?: (bucketName: string) => void;
+  filtersSlot?: ReactNode;
+}) {
   const COLORS = ['#E31E25', '#FACC15', '#16A34A'];
   const total = data.reduce((acc, curr) => acc + curr.value, 0);
   const urgent = data.find((entry) => entry.name.toLowerCase().includes('<30'))?.value ?? 0;
@@ -81,20 +90,39 @@ export function AgingDonut({ data }: { data: { name: string; value: number }[] }
   return (
     <Card className="relative overflow-hidden !p-0">
       <div className="absolute inset-0 bg-gradient-to-br from-white via-brand-gray to-white" />
-      <div className="relative flex items-center justify-between px-6 pt-6">
+      <div className="relative flex items-start justify-between gap-4 px-6 pt-6">
         <div>
           <p className="text-xs uppercase tracking-[0.3em] text-brand-navy/60">Composition</p>
           <h3 className="text-lg font-semibold text-brand-navy">Aging Profile</h3>
         </div>
-        <span className="inline-flex items-center gap-2 rounded-full bg-brand-red/10 px-3 py-1 text-xs font-medium text-brand-red">
-          <span className="h-2 w-2 rounded-full bg-brand-red animate-pulse" />
-          &lt;30 Days: {urgent} ({urgentShare}%)
-        </span>
+        <div className="flex flex-col items-end gap-2">
+          <span className="inline-flex items-center gap-2 rounded-full bg-brand-red/10 px-3 py-1 text-xs font-medium text-brand-red">
+            <span className="h-2 w-2 rounded-full bg-brand-red animate-pulse" />
+            &lt;30 Days: {urgent} ({urgentShare}%)
+          </span>
+          {filtersSlot ? <div className="flex flex-wrap justify-end gap-2">{filtersSlot}</div> : null}
+        </div>
       </div>
       <div className="relative h-64 px-2 pb-4">
         <ResponsiveContainer>
           <PieChart>
-            <Pie data={data} dataKey="value" nameKey="name" innerRadius={70} outerRadius={100} paddingAngle={4} cornerRadius={6} stroke="none" isAnimationActive animationDuration={600}>
+            <Pie
+              data={data}
+              dataKey="value"
+              nameKey="name"
+              innerRadius={70}
+              outerRadius={100}
+              paddingAngle={4}
+              cornerRadius={6}
+              stroke="none"
+              isAnimationActive
+              animationDuration={600}
+              onClick={(entry: any) => {
+                const name = entry?.name ?? entry?.payload?.name;
+                if (typeof name === 'string' && onSelectBucket) onSelectBucket(name);
+              }}
+              style={{ cursor: onSelectBucket ? 'pointer' : 'default' }}
+            >
               {data.map((entry, idx) => (
                 <Cell key={`cell-${idx}`} fill={COLORS[idx % COLORS.length]} />
               ))}
@@ -116,7 +144,12 @@ export function AgingDonut({ data }: { data: { name: string; value: number }[] }
           {data.map((entry, idx) => {
             const percent = total ? Math.round((entry.value / total) * 100) : 0;
             return (
-              <li key={entry.name} className="flex items-center justify-between rounded-lg bg-brand-navy/5 px-3 py-2">
+              <li
+                key={entry.name}
+                className="flex items-center justify-between rounded-lg bg-brand-navy/5 px-3 py-2"
+                onClick={() => onSelectBucket?.(entry.name)}
+                style={{ cursor: onSelectBucket ? 'pointer' : 'default' }}
+              >
                 <span className="flex items-center gap-3">
                   <span
                     className="h-2.5 w-2.5 rounded-full"
@@ -137,7 +170,15 @@ export function AgingDonut({ data }: { data: { name: string; value: number }[] }
   );
 }
 
-export function DirectorateBar({ data }: { data: DirectorateDatum[] }) {
+export function DirectorateBar({
+  data,
+  onSelectDirectorate,
+  filtersSlot,
+}: {
+  data: DirectorateDatum[];
+  onSelectDirectorate?: (directorateName: string) => void;
+  filtersSlot?: ReactNode;
+}) {
   const COLOR_POOL = ['#0B3B8C', '#2563EB', '#DB2777', '#16A34A', '#F97316', '#F59E0B', '#14B8A6', '#6366F1', '#EC4899', '#22D3EE', '#84CC16', '#9333EA'];
   const sorted = [...data].sort((a, b) => (a.value ?? 0) - (b.value ?? 0));
   const hasData = sorted.some((entry) => (entry.value ?? 0) > 0);
@@ -163,18 +204,45 @@ export function DirectorateBar({ data }: { data: DirectorateDatum[] }) {
   const ROW_HEIGHT = 38;
   const chartHeight = Math.max(MIN_CHART_HEIGHT, enriched.length * ROW_HEIGHT + 48);
 
+  const renderBarLabel = (props: any) => {
+    const idx = typeof props?.index === 'number' ? props.index : -1;
+    const entry = idx >= 0 ? enriched[idx] : undefined;
+    const openCount = typeof entry?.open === 'number' ? entry.open : 0;
+    const value = typeof props?.value === 'number' ? props.value : Number(props?.value ?? 0);
+
+    const x = (props?.x ?? 0) + (props?.width ?? 0) + 8;
+    const y = (props?.y ?? 0) + (props?.height ?? 0) / 2;
+    const text = `${value}d · Open ${openCount}`;
+
+    return (
+      <text
+        x={x}
+        y={y}
+        dy={4}
+        fill="#0A2A66"
+        fontSize={12}
+        textAnchor="start"
+      >
+        {text}
+      </text>
+    );
+  };
+
   return (
     <Card className="relative overflow-hidden !p-0">
       <div className="absolute inset-0 bg-gradient-to-br from-white via-sky-50 to-white" />
-      <div className="relative flex items-center justify-between px-6 pt-6">
+      <div className="relative flex items-start justify-between gap-4 px-6 pt-6">
         <div>
           <p className="text-xs uppercase tracking-[0.3em] text-brand-navy/60">Performance</p>
           <h3 className="text-lg font-semibold text-brand-navy">Directorate Aging &amp; Load</h3>
         </div>
-        <span className="inline-flex items-center gap-2 rounded-full bg-brand-navy/10 px-3 py-1 text-xs font-medium text-brand-navy">
-          <span className="h-2 w-2 rounded-full bg-emerald-400" />
-          Avg days open
-        </span>
+        <div className="flex flex-col items-end gap-2">
+          <span className="inline-flex items-center gap-2 rounded-full bg-brand-navy/10 px-3 py-1 text-xs font-medium text-brand-navy">
+            <span className="h-2 w-2 rounded-full bg-emerald-400" />
+            Avg days open
+          </span>
+          {filtersSlot ? <div className="flex flex-wrap justify-end gap-2">{filtersSlot}</div> : null}
+        </div>
       </div>
       <div className="relative max-h-96 overflow-y-auto px-2 pb-4">
         <ResponsiveContainer width="100%" height={chartHeight}>
@@ -185,7 +253,7 @@ export function DirectorateBar({ data }: { data: DirectorateDatum[] }) {
               tick={{ fill: '#94A3B8', fontSize: 11 }}
               tickLine={false}
               axisLine={{ stroke: '#CBD5F5' }}
-              label={{ value: 'Avg Aging (days)', position: 'insideBottomRight', offset: -10, style: { fill: '#0A2A66', fontSize: 12, fontWeight: 600 } }}
+              label={{ value: 'Avg Days Open', position: 'insideBottomRight', offset: -10, style: { fill: '#0A2A66', fontSize: 12, fontWeight: 600 } }}
             />
             <YAxis
               type="category"
@@ -198,17 +266,25 @@ export function DirectorateBar({ data }: { data: DirectorateDatum[] }) {
               label={{ value: 'Directorate', angle: -90, position: 'insideLeft', offset: -35, style: { fill: '#0A2A66', fontSize: 12, fontWeight: 600 } }}
             />
             <Tooltip
-              formatter={(value: any) => [`${value} days`, 'Average aging']}
+              formatter={(value: any) => [`${value} days`, 'Average days open']}
               labelFormatter={(label) => (typeof label === 'string' ? label : '')}
               contentStyle={{ backgroundColor: '#0A2A66', borderRadius: 12, border: 'none', color: '#fff', boxShadow: '0 10px 30px rgba(10,42,102,0.25)' }}
               itemStyle={{ color: '#fff' }}
               cursor={{ fill: 'rgba(37, 99, 235, 0.08)' }}
             />
-            <Bar dataKey="value" radius={[12, 12, 12, 12]}>
+            <Bar
+              dataKey="value"
+              radius={[12, 12, 12, 12]}
+              onClick={(payload: any) => {
+                const name = payload?.payload?.name;
+                if (typeof name === 'string' && onSelectDirectorate) onSelectDirectorate(name);
+              }}
+              style={{ cursor: onSelectDirectorate ? 'pointer' : 'default' }}
+            >
               {enriched.map((entry, idx) => (
                 <Cell key={`bar-cell-${entry.name}`} fill={colorMap.get(entry.name) || COLOR_POOL[idx % COLOR_POOL.length]} />
               ))}
-              <LabelList dataKey="value" position="right" formatter={(value: number) => `${value} days`} fill="#0A2A66" fontSize={12} offset={8} />
+              <LabelList dataKey="value" content={renderBarLabel} />
             </Bar>
           </BarChart>
         </ResponsiveContainer>
@@ -246,7 +322,13 @@ export function DirectorateBar({ data }: { data: DirectorateDatum[] }) {
   );
 }
 
-export function RiskDeadlineScatter({ data }: { data: RiskPoint[] }) {
+export function RiskDeadlineScatter({
+  data,
+  filtersSlot,
+}: {
+  data: RiskPoint[];
+  filtersSlot?: ReactNode;
+}) {
   const URGENCY_COLOURS: Record<string, string> = {
     "<30 Days": "#E31E25",
     "30-60 Days": "#FACC15",
@@ -326,18 +408,21 @@ export function RiskDeadlineScatter({ data }: { data: RiskPoint[] }) {
   return (
     <Card className="relative overflow-hidden !p-0">
       <div className="absolute inset-0 bg-gradient-to-br from-white via-[#EEF2FF] to-white" />
-      <div className="relative flex items-center justify-between px-6 pt-6">
+      <div className="relative flex items-start justify-between gap-4 px-6 pt-6">
         <div>
           <p className="text-xs uppercase tracking-[0.3em] text-brand-navy/60">Escalation Radar</p>
           <h3 className="text-lg font-semibold text-brand-navy">Risk vs Deadline</h3>
         </div>
-        <div className="flex items-center gap-3 text-xs font-medium">
-          {(["<30 Days", "30-60 Days", ">60 Days"] as const).map((bucket) => (
-            <span key={bucket} className="inline-flex items-center gap-2 rounded-full bg-white/50 px-3 py-1 text-brand-navy">
-              <span className="h-2 w-2 rounded-full" style={{ backgroundColor: URGENCY_COLOURS[bucket] }} />
-              {bucket}
-            </span>
-          ))}
+        <div className="flex flex-col items-end gap-2">
+          <div className="flex flex-wrap items-center justify-end gap-2 text-xs font-medium">
+            {(["<30 Days", "30-60 Days", ">60 Days"] as const).map((bucket) => (
+              <span key={bucket} className="inline-flex items-center gap-2 rounded-full bg-white/50 px-3 py-1 text-brand-navy">
+                <span className="h-2 w-2 rounded-full" style={{ backgroundColor: URGENCY_COLOURS[bucket] }} />
+                {bucket}
+              </span>
+            ))}
+          </div>
+          {filtersSlot ? <div className="flex flex-wrap justify-end gap-2">{filtersSlot}</div> : null}
         </div>
       </div>
       <div className="relative h-72 px-4 pb-6">
@@ -358,7 +443,13 @@ export function RiskDeadlineScatter({ data }: { data: RiskPoint[] }) {
   );
 }
 
-export function PicWorkloadChart({ data }: { data: PicSummary[] }) {
+export function PicWorkloadChart({
+  data,
+  filtersSlot,
+}: {
+  data: PicSummary[];
+  filtersSlot?: ReactNode;
+}) {
   const sorted = [...data].sort((a, b) => (b.open ?? 0) - (a.open ?? 0)).slice(0, 8);
   const hasData = sorted.some((d) => (d.total ?? 0) > 0);
 
@@ -377,14 +468,17 @@ export function PicWorkloadChart({ data }: { data: PicSummary[] }) {
   return (
     <Card className="relative overflow-hidden !p-0">
       <div className="absolute inset-0 bg-gradient-to-br from-white via-[#FEF2F2] to-white" />
-      <div className="relative flex items-center justify-between px-6 pt-6">
+      <div className="relative flex items-start justify-between gap-4 px-6 pt-6">
         <div>
           <p className="text-xs uppercase tracking-[0.3em] text-brand-navy/60">Ownership</p>
           <h3 className="text-lg font-semibold text-brand-navy">PIC Workload Snapshot</h3>
         </div>
-        <span className="inline-flex items-center gap-2 rounded-full bg-brand-red/10 px-3 py-1 text-xs font-medium text-brand-red">
-          <span className="h-2 w-2 rounded-full bg-brand-red" /> Open vs Closed
-        </span>
+        <div className="flex flex-col items-end gap-2">
+          <span className="inline-flex items-center gap-2 rounded-full bg-brand-red/10 px-3 py-1 text-xs font-medium text-brand-red">
+            <span className="h-2 w-2 rounded-full bg-brand-red" /> Open vs Closed
+          </span>
+          {filtersSlot ? <div className="flex flex-wrap justify-end gap-2">{filtersSlot}</div> : null}
+        </div>
       </div>
       <div className="relative h-64 px-2 pb-4">
         <ResponsiveContainer>
@@ -421,14 +515,20 @@ export function PicWorkloadChart({ data }: { data: PicSummary[] }) {
   );
 }
 
-export function TrendsAreaChart({ data }: { data: TrendPoint[] }) {
+export function TrendsAreaChart({
+  data,
+  filtersSlot,
+}: {
+  data: TrendPoint[];
+  filtersSlot?: ReactNode;
+}) {
   if (!data.length) {
     return (
       <Card className="relative flex flex-col items-center justify-center gap-4 !p-8 text-center text-brand-navy/70">
         <Inbox className="h-10 w-10 text-brand-navy/40" />
         <div>
           <h3 className="text-lg font-semibold text-brand-navy">No Trend Data Yet</h3>
-          <p className="text-sm text-brand-navy/60">Upload more findings to populate the opened versus closed timeline.</p>
+          <p className="text-sm text-brand-navy/60">Upload more findings to populate the opened timeline.</p>
         </div>
       </Card>
     );
@@ -451,11 +551,12 @@ export function TrendsAreaChart({ data }: { data: TrendPoint[] }) {
   return (
     <Card className="relative overflow-hidden !p-0">
       <div className="absolute inset-0 bg-gradient-to-br from-white via-[#EFF6FF] to-white" />
-      <div className="relative flex items-center justify-between px-6 pt-6">
+      <div className="relative flex items-start justify-between gap-4 px-6 pt-6">
         <div>
           <p className="text-xs uppercase tracking-[0.3em] text-brand-navy/60">Momentum</p>
-          <h3 className="text-lg font-semibold text-brand-navy">Opened vs Closed Trend</h3>
+          <h3 className="text-lg font-semibold text-brand-navy">Opened Trend</h3>
         </div>
+        {filtersSlot ? <div className="flex flex-wrap justify-end gap-2">{filtersSlot}</div> : null}
       </div>
       <div className="relative h-64 px-2 pb-6">
         <ResponsiveContainer>
@@ -465,18 +566,12 @@ export function TrendsAreaChart({ data }: { data: TrendPoint[] }) {
                 <stop offset="5%" stopColor="#2563EB" stopOpacity={0.9} />
                 <stop offset="95%" stopColor="#2563EB" stopOpacity={0.1} />
               </linearGradient>
-              <linearGradient id="closedGradient" x1="0" y1="0" x2="0" y2="1">
-                <stop offset="5%" stopColor="#E31E25" stopOpacity={0.85} />
-                <stop offset="95%" stopColor="#E31E25" stopOpacity={0.1} />
-              </linearGradient>
             </defs>
             <CartesianGrid strokeDasharray="3 3" stroke="#E2E8F0" />
             <XAxis dataKey="label" tick={{ fill: '#0A2A66', fontSize: 12 }} />
             <YAxis tick={{ fill: '#0A2A66', fontSize: 12 }} allowDecimals={false} />
             <Tooltip contentStyle={{ backgroundColor: '#0A2A66', borderRadius: 12, border: 'none', color: '#fff', boxShadow: '0 10px 30px rgba(10,42,102,0.25)' }} />
-            <Legend wrapperStyle={{ paddingTop: 12 }} formatter={(value) => <span className="text-sm text-brand-navy/80">{value}</span>} />
             <Area type="monotone" dataKey="opened" stroke="#2563EB" fill="url(#openedGradient)" strokeWidth={2.4} name="Opened" />
-            <Area type="monotone" dataKey="closed" stroke="#E31E25" fill="url(#closedGradient)" strokeWidth={2.4} name="Closed" />
           </AreaChart>
         </ResponsiveContainer>
       </div>
@@ -484,7 +579,13 @@ export function TrendsAreaChart({ data }: { data: TrendPoint[] }) {
   );
 }
 
-export function RootCauseBreakdown({ data }: { data: RootCauseSection[] }) {
+export function RootCauseBreakdown({
+  data,
+  filtersSlot,
+}: {
+  data: RootCauseSection[];
+  filtersSlot?: ReactNode;
+}) {
   const hasAny = data.some((section) => section.items.length > 0);
   if (!hasAny) {
     return (
@@ -502,14 +603,17 @@ export function RootCauseBreakdown({ data }: { data: RootCauseSection[] }) {
     <Card className="relative overflow-hidden">
       <div className="absolute inset-0 bg-gradient-to-br from-white via-[#F1F5F9] to-white" />
       <div className="relative space-y-6">
-        <div className="flex items-center justify-between">
+        <div className="flex items-start justify-between gap-4">
           <div>
             <p className="text-xs uppercase tracking-[0.3em] text-brand-navy/60">Root Cause</p>
             <h3 className="text-lg font-semibold text-brand-navy">Breakdown Overview</h3>
           </div>
-          <span className="inline-flex items-center gap-2 rounded-full bg-brand-navy/10 px-3 py-1 text-xs font-medium text-brand-navy">
-            <span className="h-2 w-2 rounded-full bg-brand-red" /> Top factors
-          </span>
+          <div className="flex flex-col items-end gap-2">
+            <span className="inline-flex items-center gap-2 rounded-full bg-brand-navy/10 px-3 py-1 text-xs font-medium text-brand-navy">
+              <span className="h-2 w-2 rounded-full bg-brand-red" /> Top factors
+            </span>
+            {filtersSlot ? <div className="flex flex-wrap justify-end gap-2">{filtersSlot}</div> : null}
+          </div>
         </div>
         <div className="grid gap-5">
           {data.map((section) => {

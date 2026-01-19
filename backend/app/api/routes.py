@@ -1,9 +1,12 @@
 import io
+import logging
+import os
 from datetime import datetime, date
 from typing import Any, Dict, Optional
 
 import pandas as pd
-from fastapi import APIRouter, Depends, File, HTTPException, Query, UploadFile
+from fastapi import APIRouter, Depends, File, HTTPException, Query, UploadFile, Request, Response
+from pydantic import BaseModel
 from sqlalchemy import func, select, text
 from sqlalchemy.dialects.mysql import insert as mysql_insert
 from sqlalchemy.orm import Session
@@ -24,10 +27,13 @@ from app.services.data_processing import (
     _clean_and_normalize_df,
     _determine_quarter_cutoff,
 )
+from app.security import auth as acc_auth
 from app.utils.cache import _get_redis_client
 from app.utils.parsers import _maybe_parse_json, _parse_iso_date_safe
 
 router = APIRouter()
+
+logger = logging.getLogger("acc.api")
 
 
 @router.get("/health")
@@ -35,22 +41,91 @@ def health():
     return {"status": "ok"}
 
 
+class AdminLoginRequest(BaseModel):
+    username: str
+    password: str
+
+
+@router.post("/api/v1/auth/login")
+def admin_login(payload: AdminLoginRequest, response: Response):
+    if not acc_auth.auth_enabled():
+        raise HTTPException(status_code=404, detail="Auth is disabled")
+    if not acc_auth.auth_is_configured():
+        raise HTTPException(
+            status_code=500,
+            detail="Server authentication is not configured. Set ACC_JWT_SECRET and admin credentials env vars.",
+        )
+
+    if not acc_auth.verify_admin_credentials(payload.username, payload.password):
+        raise HTTPException(status_code=401, detail="Invalid username or password")
+
+    token = acc_auth.create_access_token(subject=payload.username)
+    response.set_cookie(
+        key=acc_auth.cookie_name(),
+        value=token,
+        httponly=True,
+        secure=acc_auth.cookie_secure(),
+        samesite=acc_auth.cookie_samesite(),
+        max_age=acc_auth.token_ttl_minutes() * 60,
+        path="/",
+    )
+    return {"username": payload.username}
+
+
+@router.post("/api/v1/auth/logout")
+def admin_logout(response: Response):
+    if not acc_auth.auth_enabled():
+        raise HTTPException(status_code=404, detail="Auth is disabled")
+    response.delete_cookie(key=acc_auth.cookie_name(), path="/")
+    return {"ok": True}
+
+
+@router.get("/api/v1/auth/me")
+def admin_me(request: Request):
+    if not acc_auth.auth_enabled():
+        raise HTTPException(status_code=404, detail="Auth is disabled")
+    token = request.cookies.get(acc_auth.cookie_name())
+    if not token:
+        raise HTTPException(status_code=401, detail="Not authenticated")
+    try:
+        payload = acc_auth.decode_access_token(token)
+    except Exception:
+        raise HTTPException(status_code=401, detail="Invalid or expired token")
+    return {"username": payload.get("sub", "")}
+
+
 @router.post("/api/v1/upload")
-async def upload_audit_data(file: UploadFile = File(...), db: Session = Depends(get_db)):
+async def upload_audit_data(request: Request, file: UploadFile = File(...), db: Session = Depends(get_db)):
     filename = file.filename or ""
-    if not (filename.endswith(".xlsx") or filename.endswith(".csv")):
-        raise HTTPException(status_code=400, detail="File must be .xlsx or .csv")
+    if not filename.endswith(".xlsx"):
+        raise HTTPException(status_code=400, detail="File must be .xlsx")
+
+    max_mb = int(os.getenv("ACC_MAX_UPLOAD_MB", "25"))
+    max_bytes = max_mb * 1024 * 1024
+    content_length = request.headers.get("content-length")
+    if content_length:
+        try:
+            if int(content_length) > max_bytes:
+                raise HTTPException(status_code=413, detail=f"File too large (max {max_mb} MB)")
+        except ValueError:
+            pass
 
     try:
-        content = await file.read()
-        buffer = io.BytesIO(content)
-        if filename.endswith(".xlsx"):
-            try:
-                df = pd.read_excel(buffer, sheet_name=IDEAGEN_SHEET_NAME, engine="openpyxl", header=None)
-            except ValueError as exc:
-                raise HTTPException(status_code=400, detail=f"Excel file must contain sheet '{IDEAGEN_SHEET_NAME}'") from exc
-        else:
-            df = pd.read_csv(buffer)
+        buffer = io.BytesIO()
+        total = 0
+        while True:
+            chunk = await file.read(1024 * 1024)
+            if not chunk:
+                break
+            total += len(chunk)
+            if total > max_bytes:
+                raise HTTPException(status_code=413, detail=f"File too large (max {max_mb} MB)")
+            buffer.write(chunk)
+        buffer.seek(0)
+        try:
+            df = pd.read_excel(buffer, sheet_name=IDEAGEN_SHEET_NAME, engine="openpyxl", header=None)
+        except ValueError as exc:
+            raise HTTPException(status_code=400, detail=f"Excel file must contain sheet '{IDEAGEN_SHEET_NAME}'") from exc
 
         df = _clean_and_normalize_df(df)
 
@@ -159,12 +234,16 @@ async def upload_audit_data(file: UploadFile = File(...), db: Session = Depends(
         db.execute(upsert_stmt, rows)
         db.commit()
         return {"status": "success", "rows_processed": len(rows)}
+    except HTTPException:
+        db.rollback()
+        raise
     except ValueError as ve:
         db.rollback()
         raise HTTPException(status_code=400, detail=str(ve))
     except Exception as e:
         db.rollback()
-        raise HTTPException(status_code=500, detail=f"Upload failed: {e}")
+        logger.exception("Upload failed")
+        raise HTTPException(status_code=500, detail="Upload failed")
 
 
 @router.get("/api/v1/stats", response_model=DashboardStats)
@@ -369,46 +448,11 @@ def get_metrics(
 
         aging_sql = text(
             f"""
-            SELECT 
-              SUM(
-                CASE
-                  WHEN status = 'Open'
-                   AND deadline_date IS NOT NULL
-                   AND deadline_date <= q.quarter_end
-                   AND DATEDIFF(deadline_date, CURDATE()) < 30
-                  THEN 1 ELSE 0
-                END
-              ) AS lt_30,
-              SUM(
-                CASE
-                  WHEN status = 'Open'
-                   AND deadline_date IS NOT NULL
-                   AND deadline_date <= q.quarter_end
-                   AND DATEDIFF(deadline_date, CURDATE()) >= 30
-                   AND DATEDIFF(deadline_date, CURDATE()) <= 60
-                  THEN 1 ELSE 0
-                END
-              ) AS bt_30_60,
-              SUM(
-                CASE
-                  WHEN status = 'Open'
-                   AND deadline_date IS NOT NULL
-                   AND (
-                     deadline_date > q.quarter_end
-                     OR DATEDIFF(deadline_date, CURDATE()) > 60
-                   )
-                  THEN 1 ELSE 0
-                END
-              ) AS gt_60
+            SELECT
+              SUM(CASE WHEN remaining_days IS NOT NULL AND remaining_days < 30 THEN 1 ELSE 0 END) AS lt_30,
+              SUM(CASE WHEN remaining_days IS NOT NULL AND remaining_days >= 30 AND remaining_days <= 60 THEN 1 ELSE 0 END) AS bt_30_60,
+              SUM(CASE WHEN remaining_days IS NOT NULL AND remaining_days > 60 THEN 1 ELSE 0 END) AS gt_60
             FROM audit_findings
-            CROSS JOIN (
-              SELECT CASE QUARTER(CURDATE())
-                WHEN 1 THEN STR_TO_DATE(CONCAT(YEAR(CURDATE()), '-03-31'), '%Y-%m-%d')
-                WHEN 2 THEN STR_TO_DATE(CONCAT(YEAR(CURDATE()), '-06-30'), '%Y-%m-%d')
-                WHEN 3 THEN STR_TO_DATE(CONCAT(YEAR(CURDATE()), '-09-30'), '%Y-%m-%d')
-                ELSE STR_TO_DATE(CONCAT(YEAR(CURDATE()), '-12-31'), '%Y-%m-%d')
-              END AS quarter_end
-            ) q
             {where_sql}
             """
         )
@@ -447,7 +491,8 @@ def get_metrics(
     except HTTPException:
         raise
     except Exception as exc:
-        raise HTTPException(status_code=500, detail=f"metrics_failed: {type(exc).__name__}: {exc}")
+        logger.exception("Metrics failed")
+        raise HTTPException(status_code=500, detail="Metrics failed")
 
 
 def _serialize_value(value: Any) -> Any:
@@ -456,10 +501,291 @@ def _serialize_value(value: Any) -> Any:
     return value
 
 
-@router.get("/api/v1/analytics/directorate-performance")
-def get_directorate_performance(db: Session = Depends(get_db)):
-    sql = text(
+def _build_findings_filters_where(
+    *,
+    start_date: Optional[str] = None,
+    end_date: Optional[str] = None,
+    status_filter: Optional[str] = None,
+    directorate_filter: Optional[str] = None,
+    date_column: str = "finding_date",
+) -> tuple[str, dict[str, object]]:
+    """Build a WHERE clause and bound params for audit_findings filters.
+
+    - start/end date are interpreted as YYYY-MM-DD
+    - status_filter must be Open/Closed
+    - directorate_filter is an exact match
+
+    date_column lets endpoints apply the same date filters to different date fields
+    (e.g., finding_date vs updated_at).
+    """
+
+    def _validate_date(label: str, value: Optional[str]) -> Optional[date]:
+        if not value:
+            return None
+        try:
+            return datetime.strptime(value, "%Y-%m-%d").date()
+        except ValueError:
+            raise HTTPException(status_code=400, detail=f"Invalid {label}: expected YYYY-MM-DD")
+
+    start_dt = _validate_date("start_date", start_date)
+    end_dt = _validate_date("end_date", end_date)
+    if start_dt and end_dt and start_dt > end_dt:
+        raise HTTPException(status_code=400, detail="start_date cannot be after end_date")
+
+    if status_filter and status_filter not in ("Open", "Closed"):
+        raise HTTPException(status_code=400, detail="status_filter must be 'Open' or 'Closed'")
+
+    where_clauses: list[str] = []
+    params: dict[str, object] = {}
+
+    if start_dt:
+        where_clauses.append(f"{date_column} >= :start_date")
+        params["start_date"] = start_dt
+    if end_dt:
+        where_clauses.append(f"{date_column} <= :end_date")
+        params["end_date"] = end_dt
+    if status_filter:
+        where_clauses.append("status = :status")
+        params["status"] = status_filter
+    if directorate_filter:
+        where_clauses.append("directorate = :directorate")
+        params["directorate"] = directorate_filter
+
+    where_sql = " WHERE " + " AND ".join(where_clauses) if where_clauses else ""
+    return where_sql, params
+
+
+@router.get("/api/v1/analytics/aging-profile-details")
+def get_aging_profile_details(
+    bucket: str = Query(..., description="One of: <30 Days, 30-60 Days, >60 Days"),
+    start_date: Optional[str] = Query(None, description="Filter finding_date >= YYYY-MM-DD"),
+    end_date: Optional[str] = Query(None, description="Filter finding_date <= YYYY-MM-DD"),
+    status_filter: Optional[str] = Query(None, description="Filter by status: Open or Closed"),
+    directorate_filter: Optional[str] = Query(None, description="Filter by directorate"),
+    limit: int = Query(200, ge=1, le=1000),
+    db: Session = Depends(get_db),
+):
+    """Drill-down for the 'Aging Profile' donut.
+
+    IMPORTANT: This bucket logic matches /api/v1/metrics (remaining_days-based), not aging_days.
+    - '<30 Days'   -> remaining_days IS NOT NULL AND remaining_days < 30
+    - '30-60 Days' -> remaining_days IS NOT NULL AND remaining_days BETWEEN 30 AND 60
+    - '>60 Days'   -> remaining_days IS NOT NULL AND remaining_days > 60
+    """
+
+    allowed = {"<30 Days", "30-60 Days", ">60 Days"}
+    if bucket not in allowed:
+        raise HTTPException(status_code=400, detail="bucket must be one of: <30 Days, 30-60 Days, >60 Days")
+
+    where_sql, params = _build_findings_filters_where(
+        start_date=start_date,
+        end_date=end_date,
+        status_filter=status_filter,
+        directorate_filter=directorate_filter,
+        date_column="finding_date",
+    )
+
+    bucket_clause = ""
+    if bucket == "<30 Days":
+        bucket_clause = "remaining_days IS NOT NULL AND remaining_days < 30"
+    elif bucket == "30-60 Days":
+        bucket_clause = "remaining_days IS NOT NULL AND remaining_days >= 30 AND remaining_days <= 60"
+    else:
+        bucket_clause = "remaining_days IS NOT NULL AND remaining_days > 60"
+
+    conjunction = " AND " if where_sql else " WHERE "
+    where_sql = f"{where_sql}{conjunction}{bucket_clause}"
+
+    total_sql = text(f"SELECT COUNT(*) FROM audit_findings{where_sql}")
+    total = int(db.execute(total_sql, params).scalar_one() or 0)
+
+    rows_sql = text(
+        f"""
+        SELECT finding_code, directorate, issue_title, pic_name, pic_details,
+               risk_level, status, finding_date, deadline_date, remaining_days, aging_days
+        FROM audit_findings
+        {where_sql}
+        ORDER BY remaining_days ASC, aging_days DESC
+        LIMIT :limit
         """
+    )
+    params_with_limit = dict(params)
+    params_with_limit["limit"] = limit
+    rows = db.execute(rows_sql, params_with_limit).mappings().all()
+
+    items: list[Dict[str, Any]] = []
+    for r in rows:
+        items.append(
+            {
+                "finding_code": r.get("finding_code"),
+                "directorate": r.get("directorate"),
+                "issue_title": r.get("issue_title"),
+                "pic_name": r.get("pic_name"),
+                "pic_details": _maybe_parse_json(r.get("pic_details")),
+                "risk_level": r.get("risk_level"),
+                "status": r.get("status"),
+                "finding_date": _serialize_value(r.get("finding_date")),
+                "deadline_date": _serialize_value(r.get("deadline_date")),
+                "remaining_days": r.get("remaining_days"),
+                "aging_days": r.get("aging_days"),
+            }
+        )
+
+    return {
+        "bucket": bucket,
+        "total": total,
+        "limit": limit,
+        "items": items,
+        "filters": {
+            "start_date": start_date,
+            "end_date": end_date,
+            "status": status_filter,
+            "directorate": directorate_filter,
+        },
+        "generated_at": datetime.utcnow().isoformat() + "Z",
+    }
+
+
+@router.get("/api/v1/analytics/directorate-details")
+def get_directorate_details(
+    directorate: str = Query(..., min_length=1),
+    start_date: Optional[str] = Query(None, description="Filter finding_date >= YYYY-MM-DD"),
+    end_date: Optional[str] = Query(None, description="Filter finding_date <= YYYY-MM-DD"),
+    limit: int = Query(250, ge=1, le=2000),
+    db: Session = Depends(get_db),
+):
+    """Drill-down details for a specific directorate.
+
+    Returns only Open findings. Also returns per-PIC aggregates derived from pic_details
+    (preferred) or pic_name (fallback).
+    """
+
+    where_sql, params = _build_findings_filters_where(
+        start_date=start_date,
+        end_date=end_date,
+        status_filter=None,
+        directorate_filter=None,
+        date_column="finding_date",
+    )
+    params["directorate"] = directorate
+    params["limit"] = limit
+
+    conjunction = " AND " if where_sql else " WHERE "
+    where_sql = f"{where_sql}{conjunction}status = 'Open' AND directorate = :directorate"
+
+    sql = text(
+        f"""
+        SELECT finding_code, directorate, issue_title, risk_level, status,
+               finding_date, deadline_date, aging_days, pic_name, pic_details
+        FROM audit_findings
+        {where_sql}
+        ORDER BY aging_days DESC
+        LIMIT :limit
+        """
+    )
+    rows = db.execute(sql, params).mappings().all()
+
+    findings: list[Dict[str, Any]] = []
+    pic_agg: Dict[str, Dict[str, Any]] = {}
+
+    for row in rows:
+        aging_days = int(row.get("aging_days") or 0)
+        risk_level = row.get("risk_level")
+
+        pic_names: list[str] = []
+        details = _maybe_parse_json(row.get("pic_details"))
+        if isinstance(details, list):
+            for detail in details:
+                try:
+                    name = str(detail.get("name", "")).strip()
+                except Exception:
+                    name = ""
+                if name:
+                    pic_names.append(name)
+        else:
+            fallback = row.get("pic_name")
+            if fallback:
+                pic_names.extend([p.strip() for p in str(fallback).split(",") if p and str(p).strip()])
+
+        # De-dup while preserving order
+        unique_pic_names: list[str] = []
+        seen: set[str] = set()
+        for name in pic_names:
+            key = name.casefold()
+            if key in seen:
+                continue
+            seen.add(key)
+            unique_pic_names.append(name)
+
+        finding_date = _parse_iso_date_safe(row.get("finding_date"))
+        deadline_date = _parse_iso_date_safe(row.get("deadline_date"))
+
+        findings.append(
+            {
+                "finding_code": row.get("finding_code"),
+                "issue_title": row.get("issue_title"),
+                "risk_level": risk_level,
+                "status": row.get("status"),
+                "finding_date": finding_date.isoformat() if finding_date else None,
+                "deadline_date": deadline_date.isoformat() if deadline_date else None,
+                "aging_days": aging_days,
+                "pics": unique_pic_names,
+            }
+        )
+
+        for pic in unique_pic_names or ["Unassigned"]:
+            rec = pic_agg.setdefault(
+                pic,
+                {
+                    "pic": pic,
+                    "open_findings": 0,
+                    "high_risk_open": 0,
+                    "avg_aging": 0.0,
+                    "max_aging": 0,
+                    "_sum_aging": 0,
+                },
+            )
+            rec["open_findings"] += 1
+            rec["_sum_aging"] += aging_days
+            rec["max_aging"] = max(int(rec["max_aging"] or 0), aging_days)
+            if risk_level == "High":
+                rec["high_risk_open"] += 1
+
+    pics: list[Dict[str, Any]] = []
+    for rec in pic_agg.values():
+        cnt = int(rec.get("open_findings") or 0)
+        rec["avg_aging"] = round((rec.get("_sum_aging") or 0) / cnt, 1) if cnt else 0.0
+        rec.pop("_sum_aging", None)
+        pics.append(rec)
+
+    pics.sort(key=lambda item: (item.get("open_findings") or 0, item.get("avg_aging") or 0), reverse=True)
+    findings.sort(key=lambda item: item.get("aging_days") or 0, reverse=True)
+
+    return {
+        "directorate": directorate,
+        "open_findings": len(findings),
+        "pics": pics,
+        "findings": findings,
+    }
+
+
+@router.get("/api/v1/analytics/directorate-performance")
+def get_directorate_performance(
+    start_date: Optional[str] = None,
+    end_date: Optional[str] = None,
+    status_filter: Optional[str] = None,
+    directorate_filter: Optional[str] = None,
+    db: Session = Depends(get_db),
+):
+    where_sql, params = _build_findings_filters_where(
+        start_date=start_date,
+        end_date=end_date,
+        status_filter=status_filter,
+        directorate_filter=directorate_filter,
+        date_column="finding_date",
+    )
+    sql = text(
+        f"""
         SELECT directorate,
                COUNT(*) AS total_findings,
                SUM(CASE WHEN status = 'Open' THEN 1 ELSE 0 END) AS open_findings,
@@ -467,11 +793,12 @@ def get_directorate_performance(db: Session = Depends(get_db)):
                AVG(aging_days) AS avg_aging,
                SUM(CASE WHEN status = 'Open' AND risk_level = 'High' THEN 1 ELSE 0 END) AS high_risk_open
         FROM audit_findings
+        {where_sql}
         GROUP BY directorate
         ORDER BY total_findings DESC
         """
     )
-    rows = db.execute(sql).mappings().all()
+    rows = db.execute(sql, params).mappings().all()
     return [
         {
             "directorate": row["directorate"],
@@ -486,15 +813,29 @@ def get_directorate_performance(db: Session = Depends(get_db)):
 
 
 @router.get("/api/v1/analytics/risk-deadline")
-def get_risk_deadline_points(db: Session = Depends(get_db)):
+def get_risk_deadline_points(
+    start_date: Optional[str] = None,
+    end_date: Optional[str] = None,
+    status_filter: Optional[str] = None,
+    directorate_filter: Optional[str] = None,
+    db: Session = Depends(get_db),
+):
+    where_sql, params = _build_findings_filters_where(
+        start_date=start_date,
+        end_date=end_date,
+        status_filter=status_filter,
+        directorate_filter=directorate_filter,
+        date_column="finding_date",
+    )
+    conjunction = " AND " if where_sql else " WHERE "
     sql = text(
-        """
+        f"""
         SELECT finding_code, directorate, risk_level, status, finding_date, deadline_date, aging_days
         FROM audit_findings
-        WHERE deadline_date IS NOT NULL
+        {where_sql}{conjunction}deadline_date IS NOT NULL
         """
     )
-    rows = db.execute(sql).mappings().all()
+    rows = db.execute(sql, params).mappings().all()
     today = datetime.utcnow().date()
     points = []
     for row in rows:
@@ -520,15 +861,29 @@ def get_risk_deadline_points(db: Session = Depends(get_db)):
 
 
 @router.get("/api/v1/analytics/pic-workload")
-def get_pic_workload(db: Session = Depends(get_db)):
+def get_pic_workload(
+    start_date: Optional[str] = None,
+    end_date: Optional[str] = None,
+    status_filter: Optional[str] = None,
+    directorate_filter: Optional[str] = None,
+    db: Session = Depends(get_db),
+):
+    where_sql, params = _build_findings_filters_where(
+        start_date=start_date,
+        end_date=end_date,
+        status_filter=status_filter,
+        directorate_filter=directorate_filter,
+        date_column="finding_date",
+    )
+    conjunction = " AND " if where_sql else " WHERE "
     sql = text(
-        """
+        f"""
         SELECT finding_code, directorate, risk_level, status, deadline_date, pic_details
         FROM audit_findings
-        WHERE pic_details IS NOT NULL
+        {where_sql}{conjunction}pic_details IS NOT NULL
         """
     )
-    rows = db.execute(sql).mappings().all()
+    rows = db.execute(sql, params).mappings().all()
     aggregates: Dict[str, Dict[str, Any]] = {}
 
     for row in rows:
@@ -582,26 +937,53 @@ def get_pic_workload(db: Session = Depends(get_db)):
 
 
 @router.get("/api/v1/analytics/trends")
-def get_findings_trends(db: Session = Depends(get_db)):
+def get_findings_trends(
+    start_date: Optional[str] = None,
+    end_date: Optional[str] = None,
+    status_filter: Optional[str] = None,
+    directorate_filter: Optional[str] = None,
+    db: Session = Depends(get_db),
+):
+    opened_where, opened_params = _build_findings_filters_where(
+        start_date=start_date,
+        end_date=end_date,
+        status_filter=status_filter,
+        directorate_filter=directorate_filter,
+        date_column="finding_date",
+    )
+
+    # Closed series is based on updated_at (when a finding becomes Closed).
+    closed_where, closed_params = _build_findings_filters_where(
+        start_date=start_date,
+        end_date=end_date,
+        status_filter=status_filter,
+        directorate_filter=directorate_filter,
+        date_column="updated_at",
+    )
+    closed_conjunction = " AND " if closed_where else " WHERE "
+    # Always ensure we only count closed events.
+    closed_where_final = f"{closed_where}{closed_conjunction}status = 'Closed' AND updated_at IS NOT NULL"
+
     opened_sql = text(
-        """
+        f"""
         SELECT DATE_FORMAT(finding_date, '%Y-%m-01') AS period, COUNT(*) AS opened
         FROM audit_findings
+        {opened_where}
         GROUP BY period
         ORDER BY period
         """
     )
     closed_sql = text(
-        """
+        f"""
         SELECT DATE_FORMAT(updated_at, '%Y-%m-01') AS period, COUNT(*) AS closed
         FROM audit_findings
-        WHERE status = 'Closed' AND updated_at IS NOT NULL
+        {closed_where_final}
         GROUP BY period
         ORDER BY period
         """
     )
-    opened_rows = db.execute(opened_sql).mappings().all()
-    closed_rows = db.execute(closed_sql).mappings().all()
+    opened_rows = db.execute(opened_sql, opened_params).mappings().all()
+    closed_rows = db.execute(closed_sql, closed_params).mappings().all()
 
     trend: Dict[str, Dict[str, Any]] = {}
     for row in opened_rows:
@@ -622,9 +1004,23 @@ def get_findings_trends(db: Session = Depends(get_db)):
 
 
 @router.get("/api/v1/analytics/root-causes")
-def get_root_cause_breakdown(db: Session = Depends(get_db)):
+def get_root_cause_breakdown(
+    start_date: Optional[str] = None,
+    end_date: Optional[str] = None,
+    status_filter: Optional[str] = None,
+    directorate_filter: Optional[str] = None,
+    db: Session = Depends(get_db),
+):
+    where_sql, params = _build_findings_filters_where(
+        start_date=start_date,
+        end_date=end_date,
+        status_filter=status_filter,
+        directorate_filter=directorate_filter,
+        date_column="finding_date",
+    )
+
     def _aggregate(query: str, label_key: str) -> list[Dict[str, Any]]:
-        rows = db.execute(text(query)).mappings().all()
+        rows = db.execute(text(query), params).mappings().all()
         return [
             {
                 label_key: row["bucket"],
@@ -634,9 +1030,10 @@ def get_root_cause_breakdown(db: Session = Depends(get_db)):
         ]
 
     by_origin = _aggregate(
-        """
+        f"""
         SELECT COALESCE(NULLIF(TRIM(origin), ''), 'Unspecified') AS bucket, COUNT(*) AS total
         FROM audit_findings
+        {where_sql}
         GROUP BY bucket
         ORDER BY total DESC
         """,
@@ -644,9 +1041,10 @@ def get_root_cause_breakdown(db: Session = Depends(get_db)):
     )
 
     by_issue_category = _aggregate(
-        """
+        f"""
         SELECT COALESCE(NULLIF(TRIM(issue_category), ''), 'Unspecified') AS bucket, COUNT(*) AS total
         FROM audit_findings
+        {where_sql}
         GROUP BY bucket
         ORDER BY total DESC
         """,
@@ -654,9 +1052,10 @@ def get_root_cause_breakdown(db: Session = Depends(get_db)):
     )
 
     by_recommendation_category = _aggregate(
-        """
+        f"""
         SELECT COALESCE(NULLIF(TRIM(recommendation_category), ''), 'Unspecified') AS bucket, COUNT(*) AS total
         FROM audit_findings
+        {where_sql}
         GROUP BY bucket
         ORDER BY total DESC
         """,

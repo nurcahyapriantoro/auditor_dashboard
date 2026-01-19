@@ -178,7 +178,7 @@ export default function FindingsTable({
   const loadNotifications = async () => {
     setNotificationsLoading(true);
     try {
-      const res = await fetch(`${apiBase}/api/v1/notifications`);
+      const res = await fetch(`${apiBase}/api/v1/notifications`, { credentials: 'include' });
       if (!res.ok) throw new Error('Failed to load notifications');
       const data = await res.json();
       setNotifications(Array.isArray(data) ? data : []);
@@ -194,6 +194,7 @@ export default function FindingsTable({
     try {
       const res = await fetch(`${apiBase}/api/v1/notifications/${notificationId}/read`, {
         method: 'POST',
+        credentials: 'include',
       });
       if (!res.ok) throw new Error('Failed to update notification');
       await loadNotifications();
@@ -207,7 +208,7 @@ export default function FindingsTable({
   const loadLogs = async (findingCode: string) => {
     setLogsLoading(true);
     try {
-      const res = await fetch(`${apiBase}/api/v1/findings/${findingCode}/logs`);
+      const res = await fetch(`${apiBase}/api/v1/findings/${findingCode}/logs`, { credentials: 'include' });
       if (!res.ok) throw new Error('Failed to load activity log');
       const data = await res.json();
       setLogs(Array.isArray(data) ? data : []);
@@ -240,7 +241,7 @@ export default function FindingsTable({
     setIfValue('end_date', endDateProp);
     setLoading(true);
     try {
-      const res = await fetch(`${apiBase}/api/v1/findings?${params.toString()}`);
+      const res = await fetch(`${apiBase}/api/v1/findings?${params.toString()}`, { credentials: 'include' });
       if (!res.ok) throw new Error('Failed to fetch findings');
       const json = await res.json();
       const normalized: FindingItem[] = Array.isArray(json.items)
@@ -507,6 +508,7 @@ export default function FindingsTable({
         method: 'PATCH',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify(payload),
+        credentials: 'include',
       });
       if (!res.ok) {
         const errorBody = await res.json().catch(() => ({ detail: 'Failed to update finding.' }));
