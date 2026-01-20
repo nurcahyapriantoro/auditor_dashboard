@@ -12,7 +12,7 @@ from sqlalchemy.dialects.mysql import insert as mysql_insert
 from sqlalchemy.orm import Session
 
 from app.database import get_db
-from app.models import AuditFinding, AuditFindingLog, Notification
+from app.models import AuditFinding, AuditFindingLog, Notification, UploadEvent
 from app.schemas import (
     AuditFindingItem,
     AuditFindingLogItem,
@@ -210,30 +210,47 @@ async def upload_audit_data(request: Request, file: UploadFile = File(...), db: 
                 "remaining_days": remaining_days_value,
             })
 
+            safe_filename = os.path.basename(filename) if filename else ""
+            logger.info(
+                "Upload parsed successfully; resetting existing data and importing %s rows (file=%s)",
+                len(rows),
+                safe_filename or "unknown",
+            )
+
+        # Reset data on re-upload: only do this AFTER the Excel has been fully parsed/validated.
+        # Keep it transactional (DELETE, not TRUNCATE) so failures won't wipe existing data.
+        try:
+            db.execute(text("DELETE FROM audit_finding_logs"))
+        except Exception:
+            # Table might not exist in some deployments; keep going.
+            pass
+        try:
+            db.execute(text("DELETE FROM notifications"))
+        except Exception:
+            pass
+
+        db.execute(text("DELETE FROM audit_findings"))
+
         stmt = mysql_insert(AuditFinding)
-        upsert_stmt = stmt.on_duplicate_key_update(
-            directorate=stmt.inserted.directorate,
-            pic_name=stmt.inserted.pic_name,
-            pic_details=stmt.inserted.pic_details,
-            issue_title=stmt.inserted.issue_title,
-            description=stmt.inserted.description,
-            origin=stmt.inserted.origin,
-            recommendation_category=stmt.inserted.recommendation_category,
-            issue_category=stmt.inserted.issue_category,
-            assignment_period=stmt.inserted.assignment_period,
-            assignment_name=stmt.inserted.assignment_name,
-            company=stmt.inserted.company,
-            function=stmt.inserted.function,
-            risk_level=stmt.inserted.risk_level,
-            status=stmt.inserted.status,
-            finding_date=stmt.inserted.finding_date,
-            deadline_date=stmt.inserted.deadline_date,
-            aging_days=stmt.inserted.aging_days,
-            remaining_days=stmt.inserted.remaining_days,
-        )
-        db.execute(upsert_stmt, rows)
+        db.execute(stmt, rows)
+
+        if safe_filename:
+            db.add(UploadEvent(filename=safe_filename))
         db.commit()
-        return {"status": "success", "rows_processed": len(rows)}
+
+        # Best-effort cache busting: metrics endpoint caches results in Redis (if configured).
+        try:
+            client = _get_redis_client()
+            if client:
+                for key in client.scan_iter(match="metrics:*"):
+                    try:
+                        client.delete(key)
+                    except Exception:
+                        continue
+        except Exception:
+            pass
+
+        return {"status": "success", "rows_processed": len(rows), "reset": True, "filename": safe_filename}
     except HTTPException:
         db.rollback()
         raise
@@ -267,9 +284,22 @@ def get_dashboard_stats(db: Session = Depends(get_db)):
         text("SELECT COUNT(*) FROM audit_findings WHERE risk_level='High' AND status='Open'")
     ).scalar_one()
 
-    last_updated = db.execute(
-        text("SELECT MAX(updated_at) FROM audit_findings")
-    ).scalar_one()
+    last_upload: Optional[UploadEvent] = None
+    try:
+        last_upload = (
+            db.execute(select(UploadEvent).order_by(UploadEvent.uploaded_at.desc()).limit(1))
+            .scalars()
+            .first()
+        )
+    except Exception:
+        last_upload = None
+
+    if last_upload:
+        last_updated = last_upload.uploaded_at
+    else:
+        last_updated = db.execute(
+            text("SELECT MAX(updated_at) FROM audit_findings")
+        ).scalar_one()
 
     return DashboardStats(
         total_findings=total,
@@ -277,6 +307,7 @@ def get_dashboard_stats(db: Session = Depends(get_db)):
         critical_overdue=critical_overdue,
         high_risk_open=high_risk_open,
         last_updated_at=last_updated,
+        last_uploaded_filename=(last_upload.filename if last_upload else None),
     )
 
 

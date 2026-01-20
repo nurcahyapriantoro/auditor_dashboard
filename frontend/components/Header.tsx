@@ -16,6 +16,7 @@ const NAV_ITEMS = [
 export default function HeaderBar() {
   const pathname = usePathname();
   const [lastUpdated, setLastUpdated] = useState<string>("Loading...");
+  const [lastFilename, setLastFilename] = useState<string>("");
 
   useEffect(() => {
     let isMounted = true;
@@ -24,6 +25,9 @@ export default function HeaderBar() {
         const res = await fetch(`${API_BASE}/api/v1/stats`, { cache: 'no-store', credentials: 'include' });
         const data = await res.json();
         if (!isMounted) return;
+
+        setLastFilename(typeof data?.last_uploaded_filename === 'string' ? data.last_uploaded_filename : '');
+
         if (data?.last_updated_at) {
           const parsed = new Date(data.last_updated_at);
           if (!Number.isNaN(parsed.getTime())) {
@@ -39,6 +43,7 @@ export default function HeaderBar() {
       } catch {
         if (isMounted) {
           setLastUpdated('No data available');
+          setLastFilename('');
         }
       }
     }
@@ -70,7 +75,12 @@ export default function HeaderBar() {
           <div className="grid sm:grid-cols-2 gap-4 w-full lg:w-auto">
             <div className="rounded-2xl bg-white/18 backdrop-blur-sm px-5 py-4 border border-white/30 shadow-lg">
               <div className="text-[11px] uppercase tracking-wide text-white/70">Last Update</div>
-                <div className="text-sm font-semibold lg:text-base whitespace-nowrap">{lastUpdated}</div>
+              <div className="text-sm font-semibold lg:text-base whitespace-nowrap">{lastUpdated}</div>
+              {lastFilename ? (
+                <div className="mt-1 text-[12px] text-white/80 truncate" title={lastFilename}>
+                  {lastFilename}
+                </div>
+              ) : null}
             </div>
             <div className="rounded-2xl bg-white/18 backdrop-blur-sm px-5 py-4 border border-white/30 shadow-lg">
               <div className="text-[11px] uppercase tracking-wide text-white/70">Active Area</div>

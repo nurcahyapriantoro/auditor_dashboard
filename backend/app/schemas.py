@@ -70,6 +70,7 @@ class DashboardStats(BaseModel):
     critical_overdue: int
     high_risk_open: int
     last_updated_at: datetime | None = None
+    last_uploaded_filename: str | None = None
 
 class FindingsListResponse(BaseModel):
     total: int

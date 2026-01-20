@@ -68,3 +68,15 @@ class Notification(Base):
     level = Column(notification_level_enum, nullable=False, server_default=text("'info'"))
     is_read = Column(Boolean, nullable=False, server_default=text('0'))
     created_at = Column(TIMESTAMP, server_default=text('CURRENT_TIMESTAMP'))
+
+
+class UploadEvent(Base):
+    __tablename__ = 'upload_events'
+
+    id: Mapped[int] = mapped_column(Integer, primary_key=True, autoincrement=True)
+    filename: Mapped[str] = mapped_column(String(255), nullable=False)
+    uploaded_at = Column(TIMESTAMP, server_default=text('CURRENT_TIMESTAMP'))
+
+    __table_args__ = (
+        Index('idx_upload_events_uploaded_at', 'uploaded_at'),
+    )

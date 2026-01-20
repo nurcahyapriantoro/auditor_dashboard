@@ -24,6 +24,7 @@ type DashboardStats = {
   critical_overdue: number;
   high_risk_open: number;
   last_updated_at?: string | null;
+  last_uploaded_filename?: string | null;
 };
 
 type FilterState = {
