@@ -68,13 +68,14 @@ export const CHART_DOCS: ChartDoc[] = [
       "risk_level juga di-derive dari aging_days (Low <30, Medium 30-90, High >90).",
     ],
     calculationNotes: [
-      "avg days open (bar) = AVG(audit_findings.aging_days) per directorate.",
+      "avg remaining days (bar) = AVG(audit_findings.remaining_days) untuk status Open (exclude NULL) per directorate.",
       "Open/Closed/Total = COUNT status per directorate.",
       "High Risk Open = COUNT(status='Open' AND risk_level='High') per directorate.",
     ],
     filterNotes: [
       "Query params filter sudah diproses oleh endpoint ini: start_date, end_date, status_filter, directorate_filter.",
       "Endpoint drill-down /api/v1/analytics/directorate-details mendukung start_date & end_date, dan default menampilkan Open findings untuk directorate yang dipilih.",
+      "Tambahan: query param bucket untuk filter remaining_days: lt30 | 30-60 | gt60 (contoh: bucket=lt30).",
     ],
   },
   {

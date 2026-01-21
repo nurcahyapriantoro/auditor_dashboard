@@ -682,6 +682,10 @@ def get_directorate_details(
     directorate: str = Query(..., min_length=1),
     start_date: Optional[str] = Query(None, description="Filter finding_date >= YYYY-MM-DD"),
     end_date: Optional[str] = Query(None, description="Filter finding_date <= YYYY-MM-DD"),
+    bucket: Optional[str] = Query(
+        None,
+        description="Remaining-days bucket filter for Open findings. Supported: lt30, 30-60, gt60 (or <30, 30–60, >60).",
+    ),
     limit: int = Query(250, ge=1, le=2000),
     db: Session = Depends(get_db),
 ):
@@ -701,13 +705,31 @@ def get_directorate_details(
     params["directorate"] = directorate
     params["limit"] = limit
 
+    bucket_condition = ""
+    normalized_bucket: Optional[str] = None
+    if bucket is not None:
+        normalized_bucket = str(bucket).strip().lower()
+        if normalized_bucket in ("", "all"):
+            normalized_bucket = None
+        elif normalized_bucket in ("lt30", "<30", "under30", "less30"):
+            normalized_bucket = "lt30"
+            bucket_condition = " AND remaining_days IS NOT NULL AND remaining_days < 30"
+        elif normalized_bucket in ("30-60", "30_60", "30to60", "30–60"):
+            normalized_bucket = "30-60"
+            bucket_condition = " AND remaining_days IS NOT NULL AND remaining_days >= 30 AND remaining_days <= 60"
+        elif normalized_bucket in ("gt60", ">60", "over60", "more60"):
+            normalized_bucket = "gt60"
+            bucket_condition = " AND remaining_days IS NOT NULL AND remaining_days > 60"
+        else:
+            raise HTTPException(status_code=400, detail="Invalid bucket. Use: lt30, 30-60, gt60")
+
     conjunction = " AND " if where_sql else " WHERE "
-    where_sql = f"{where_sql}{conjunction}status = 'Open' AND directorate = :directorate"
+    where_sql = f"{where_sql}{conjunction}status = 'Open' AND directorate = :directorate{bucket_condition}"
 
     sql = text(
         f"""
-        SELECT finding_code, directorate, issue_title, risk_level, status,
-               finding_date, deadline_date, aging_days, pic_name, pic_details
+         SELECT finding_code, directorate, issue_title, risk_level, status,
+             finding_date, deadline_date, aging_days, remaining_days, pic_name, pic_details
         FROM audit_findings
         {where_sql}
         ORDER BY aging_days DESC
@@ -760,6 +782,7 @@ def get_directorate_details(
                 "finding_date": finding_date.isoformat() if finding_date else None,
                 "deadline_date": deadline_date.isoformat() if deadline_date else None,
                 "aging_days": aging_days,
+                "remaining_days": row.get("remaining_days"),
                 "pics": unique_pic_names,
             }
         )
@@ -797,6 +820,7 @@ def get_directorate_details(
         "open_findings": len(findings),
         "pics": pics,
         "findings": findings,
+        "bucket": normalized_bucket,
     }
 
 
@@ -822,6 +846,10 @@ def get_directorate_performance(
                SUM(CASE WHEN status = 'Open' THEN 1 ELSE 0 END) AS open_findings,
                SUM(CASE WHEN status = 'Closed' THEN 1 ELSE 0 END) AS closed_findings,
                AVG(aging_days) AS avg_aging,
+               AVG(CASE WHEN status = 'Open' AND remaining_days IS NOT NULL THEN remaining_days END) AS avg_remaining,
+             SUM(CASE WHEN status = 'Open' AND remaining_days IS NOT NULL AND remaining_days < 30 THEN 1 ELSE 0 END) AS open_lt_30,
+             SUM(CASE WHEN status = 'Open' AND remaining_days IS NOT NULL AND remaining_days >= 30 AND remaining_days <= 60 THEN 1 ELSE 0 END) AS open_30_60,
+             SUM(CASE WHEN status = 'Open' AND remaining_days IS NOT NULL AND remaining_days > 60 THEN 1 ELSE 0 END) AS open_gt_60,
                SUM(CASE WHEN status = 'Open' AND risk_level = 'High' THEN 1 ELSE 0 END) AS high_risk_open
         FROM audit_findings
         {where_sql}
@@ -837,6 +865,10 @@ def get_directorate_performance(
             "open": int(row["open_findings"] or 0),
             "closed": int(row["closed_findings"] or 0),
             "avg_aging": float(row["avg_aging"]) if row["avg_aging"] is not None else None,
+            "avg_remaining": float(row["avg_remaining"]) if row["avg_remaining"] is not None else None,
+            "open_lt_30": int(row["open_lt_30"] or 0),
+            "open_30_60": int(row["open_30_60"] or 0),
+            "open_gt_60": int(row["open_gt_60"] or 0),
             "high_risk_open": int(row["high_risk_open"] or 0),
         }
         for row in rows
@@ -965,6 +997,121 @@ def get_pic_workload(
         result.append(record)
     result.sort(key=lambda item: (item["open"], item["total"]), reverse=True)
     return result
+
+
+@router.get("/api/v1/analytics/pic-details")
+def get_pic_details(
+    pic: str = Query(..., min_length=1),
+    start_date: Optional[str] = None,
+    end_date: Optional[str] = None,
+    status_filter: Optional[str] = None,
+    directorate_filter: Optional[str] = None,
+    limit: int = Query(250, ge=1, le=2000),
+    db: Session = Depends(get_db),
+):
+    """Drill-down details for a specific PIC.
+
+    NOTE: This matches /api/v1/analytics/pic-workload semantics:
+    - Per-PIC status is derived from pic_details[].status (fallback 'Open')
+    - Per-PIC deadline is derived from pic_details[].deadline_date or deadline
+    """
+
+    target = pic.strip()
+    if not target:
+        raise HTTPException(status_code=400, detail="pic is required")
+    target_key = target.casefold()
+
+    where_sql, params = _build_findings_filters_where(
+        start_date=start_date,
+        end_date=end_date,
+        status_filter=status_filter,
+        directorate_filter=directorate_filter,
+        date_column="finding_date",
+    )
+    params["limit"] = limit
+
+    conjunction = " AND " if where_sql else " WHERE "
+    sql = text(
+        f"""
+        SELECT finding_code, directorate, issue_title, risk_level, status, deadline_date, pic_details
+        FROM audit_findings
+        {where_sql}{conjunction}pic_details IS NOT NULL
+        """
+    )
+    rows = db.execute(sql, params).mappings().all()
+
+    items: list[Dict[str, Any]] = []
+    open_count = 0
+    closed_count = 0
+    total_count = 0
+    nearest_deadline: Optional[date] = None
+
+    for row in rows:
+        details = _maybe_parse_json(row.get("pic_details")) or []
+        if not isinstance(details, list):
+            continue
+        for detail in details:
+            try:
+                name = str(detail.get("name", "")).strip()
+            except Exception:
+                name = ""
+            if not name or name.casefold() != target_key:
+                continue
+
+            status = detail.get("status") or "Open"
+            deadline_raw = detail.get("deadline_date") or detail.get("deadline")
+            deadline_date = _parse_iso_date_safe(deadline_raw)
+
+            total_count += 1
+            if status == "Closed":
+                closed_count += 1
+            else:
+                open_count += 1
+
+            if deadline_date:
+                if nearest_deadline is None or deadline_date < nearest_deadline:
+                    nearest_deadline = deadline_date
+
+            items.append(
+                {
+                    "finding_code": row.get("finding_code"),
+                    "directorate": row.get("directorate"),
+                    "issue_title": row.get("issue_title"),
+                    "risk_level": row.get("risk_level"),
+                    "pic_status": status,
+                    "finding_status": row.get("status"),
+                    "deadline_date": deadline_date.isoformat() if deadline_date else None,
+                }
+            )
+
+    def _deadline_sort_key(value: Optional[str]):
+        parsed = _parse_iso_date_safe(value)
+        return parsed or date.max
+
+    items.sort(
+        key=lambda item: (
+            _deadline_sort_key(item.get("deadline_date")),
+            0 if item.get("pic_status") != "Closed" else 1,
+            str(item.get("finding_code") or ""),
+        )
+    )
+    items = items[:limit]
+
+    return {
+        "pic": target,
+        "open": open_count,
+        "closed": closed_count,
+        "total": total_count,
+        "nearest_deadline": nearest_deadline.isoformat() if isinstance(nearest_deadline, date) else None,
+        "items": items,
+        "filters": {
+            "start_date": start_date,
+            "end_date": end_date,
+            "status": status_filter,
+            "directorate": directorate_filter,
+        },
+        "generated_at": datetime.utcnow().isoformat() + "Z",
+    }
 
 
 @router.get("/api/v1/analytics/trends")

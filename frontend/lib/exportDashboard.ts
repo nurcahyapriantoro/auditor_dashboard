@@ -400,7 +400,7 @@ export function exportDashboardToExcel(payload: ExportPayload) {
   });
 
   const directorateRows = [
-    ["Directorate", "Avg Days Open", "Open", "Closed", "Total", "High Risk Open"],
+    ["Directorate", "Avg Remaining Days", "Open", "Closed", "Total", "High Risk Open"],
     ...payload.directorateData.map((item) => [
       formatDirectorateLabel(item.name),
       item.value ?? 0,

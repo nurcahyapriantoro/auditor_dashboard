@@ -11,6 +11,7 @@ import {
   X,
   Bell,
   Loader2,
+  Mail,
 } from 'lucide-react';
 import { formatDirectorateLabel } from '../lib/directorate';
 
@@ -32,6 +33,21 @@ const formatDateTime = (value?: string | null) => {
     hour: '2-digit',
     minute: '2-digit',
   });
+};
+
+type BucketAction = 'Immediate' | 'Planned' | 'Monitored' | 'Unknown';
+
+const getBucketAction = (remainingDays: number | null): { label: BucketAction; variant: 'red' | 'amber' | 'emerald' | 'slate'; showMail: boolean } => {
+  if (typeof remainingDays !== 'number') {
+    return { label: 'Unknown', variant: 'slate', showMail: false };
+  }
+  if (remainingDays < 30) {
+    return { label: 'Immediate', variant: 'red', showMail: true };
+  }
+  if (remainingDays <= 60) {
+    return { label: 'Planned', variant: 'amber', showMail: false };
+  }
+  return { label: 'Monitored', variant: 'emerald', showMail: false };
 };
 
 type RiskLevel = 'Low' | 'Medium' | 'High' | 'Critical';
@@ -319,10 +335,9 @@ export default function FindingsTable({
       'Origin',
       'Company',
       'Risk Level',
-      'Status',
+      'Actions',
       'Deadline',
       'Remaining Days',
-      'Aging Days',
     ];
     const rows = items.map((item) => [
       item.finding_code,
@@ -333,10 +348,9 @@ export default function FindingsTable({
       fallbackText(item.origin, ''),
       fallbackText(item.company, ''),
       item.risk_level,
-      item.status,
+      getBucketAction(typeof item.remaining_days === 'number' ? item.remaining_days : null).label,
       item.deadline_date ?? '',
       item.remaining_days ?? '',
-      item.aging_days ?? '',
     ]);
     const csvContent = [headers, ...rows]
       .map((row) => row.map((cell) => `"${String(cell ?? '')}"`).join(','))
@@ -367,10 +381,9 @@ export default function FindingsTable({
           <td>${fallbackText(item.origin)}</td>
           <td>${fallbackText(item.company)}</td>
           <td>${item.risk_level}</td>
-          <td>${item.status}</td>
+          <td>${getBucketAction(typeof item.remaining_days === 'number' ? item.remaining_days : null).label}</td>
           <td>${formatDate(item.deadline_date ?? null)}</td>
           <td style="text-align:center;">${item.remaining_days ?? ''}</td>
-          <td style="text-align:center;">${item.aging_days ?? ''}</td>
         </tr>
       `)
       .join('');
@@ -400,10 +413,9 @@ export default function FindingsTable({
                 <th>Origin</th>
                 <th>Company</th>
                 <th>Risk Level</th>
-                <th>Status</th>
+                <th>Actions</th>
                 <th>Deadline</th>
                 <th>Remaining (Days)</th>
-                <th>Aging (Days)</th>
               </tr>
             </thead>
             <tbody>
@@ -644,20 +656,17 @@ export default function FindingsTable({
               <th className="px-4 py-3">Company</th>
               <th className="px-4 py-3">Deadline</th>
               <th className="px-4 py-3">Remaining (Days)</th>
-              <th className="px-4 py-3">Aging (Days)</th>
-              <th className="px-4 py-3">Status</th>
-              <th className="px-4 py-3 text-right">Actions</th>
+              <th className="px-4 py-3">Actions</th>
+              <th className="px-4 py-3 text-right">Details</th>
             </tr>
           </thead>
           <tbody className="bg-white">
             {loading && (
               <tr>
-                <td className="px-4 py-3" colSpan={12}><Skeleton className="h-6 w-full" /></td>
+                <td className="px-4 py-3" colSpan={11}><Skeleton className="h-6 w-full" /></td>
               </tr>
             )}
             {!loading && items.map((it) => {
-              const aging = it.aging_days;
-              const agingClasses = aging != null && aging > 60 ? 'text-red-600 font-semibold' : 'text-slate-700';
               const deadlineRaw = it.deadline_date ?? null;
               const deadlineDate = deadlineRaw ? new Date(deadlineRaw) : null;
               const deadlineLabel = formatDate(deadlineRaw);
@@ -666,6 +675,7 @@ export default function FindingsTable({
               const picLabel = resolvePicName(it);
               const remainingValue = typeof it.remaining_days === 'number' ? it.remaining_days : null;
               const remainingClasses = remainingValue != null && remainingValue < 0 ? 'text-red-600 font-semibold' : 'text-slate-700';
+              const bucketAction = getBucketAction(remainingValue);
               return (
                 <tr
                   key={it.finding_code}
@@ -686,9 +696,26 @@ export default function FindingsTable({
                   <td className="px-4 py-3 text-slate-700">{fallbackText(it.company)}</td>
                   <td className={`px-4 py-3 ${deadlineClasses}`}>{deadlineLabel}</td>
                   <td className={`px-4 py-3 text-center ${remainingClasses}`}>{remainingValue ?? '-'}</td>
-                  <td className={`px-4 py-3 text-center ${agingClasses}`}>{aging ?? '-'}</td>
                   <td className="px-4 py-3">
-                    <StatusBadge status={it.status} />
+                    <span
+                      className={`inline-flex items-center gap-1.5 rounded-full px-2.5 py-1 text-xs font-medium ${
+                        bucketAction.variant === 'red'
+                          ? 'bg-brand-red/10 text-brand-red'
+                          : bucketAction.variant === 'amber'
+                          ? 'bg-amber-100 text-amber-800'
+                          : bucketAction.variant === 'emerald'
+                          ? 'bg-emerald-100 text-emerald-800'
+                          : 'bg-slate-100 text-slate-700'
+                      }`}
+                      title={
+                        typeof remainingValue === 'number'
+                          ? `Remaining days: ${remainingValue}`
+                          : 'Remaining days: -'
+                      }
+                    >
+                      {bucketAction.showMail && <Mail size={14} />}
+                      {bucketAction.label}
+                    </span>
                   </td>
                   <td className="px-4 py-3">
                     <div className="flex justify-end gap-1">
@@ -718,42 +745,77 @@ export default function FindingsTable({
       </div>
       {activeItem && activeAction && (
         <div className="fixed inset-0 z-40 flex items-center justify-center bg-slate-900/40 backdrop-blur-sm px-4">
-          <div className="relative w-full max-w-2xl rounded-3xl bg-white p-6 shadow-2xl">
-            <button
-              type="button"
-              className="absolute top-4 right-4 text-slate-400 hover:text-slate-600"
-              onClick={closeAction}
-            >
-              <X size={18} />
-            </button>
-            <div className="space-y-5">
+          <div className="relative w-full max-w-5xl overflow-hidden rounded-3xl bg-white shadow-2xl">
+            <div className="flex items-start justify-between gap-4 border-b border-slate-100 px-6 py-5">
+              <div className="min-w-0">
+                <p className="text-xs uppercase tracking-[0.3em] text-slate-400">Finding Detail</p>
+                <h4 className="mt-1 truncate text-lg font-semibold text-brand-navy">{activeItem.finding_code}</h4>
+                <p className="mt-1 text-sm text-slate-500">Full context and recent updates</p>
+
+                <div className="mt-3 flex flex-wrap items-center gap-2 text-xs">
+                  <span className="inline-flex items-center gap-2 rounded-full bg-slate-100 px-3 py-1 font-medium text-slate-700">
+                    <span className="text-slate-500">Action</span>
+                    {(() => {
+                      const remaining = typeof activeItem.remaining_days === 'number' ? activeItem.remaining_days : null;
+                      const action = getBucketAction(remaining);
+                      return (
+                        <span
+                          className={`inline-flex items-center gap-1.5 rounded-full px-2.5 py-0.5 ${
+                            action.variant === 'red'
+                              ? 'bg-brand-red/10 text-brand-red'
+                              : action.variant === 'amber'
+                              ? 'bg-amber-100 text-amber-800'
+                              : action.variant === 'emerald'
+                              ? 'bg-emerald-100 text-emerald-800'
+                              : 'bg-slate-200 text-slate-700'
+                          }`}
+                        >
+                          {action.showMail && <Mail size={14} />}
+                          {action.label}
+                        </span>
+                      );
+                    })()}
+                  </span>
+                  <span className="inline-flex items-center gap-2 rounded-full bg-brand-gray/60 px-3 py-1 font-medium text-slate-700">
+                    <span className="text-slate-500">Risk</span>
+                    <RiskBadge risk={activeItem.risk_level} />
+                  </span>
+                  <span className="inline-flex items-center gap-2 rounded-full bg-brand-gray/60 px-3 py-1 font-medium text-slate-700">
+                    <span className="text-slate-500">Status</span>
+                    <StatusBadge status={activeItem.status} />
+                  </span>
+                </div>
+              </div>
+
+              <div className="flex items-center gap-2">
+                {activeAction === 'view' && (
+                  <Button className="!px-3 !py-1.5 text-xs" onClick={() => openAction('edit', activeItem)}>
+                    <PencilLine size={14} />
+                    Edit
+                  </Button>
+                )}
+                <Button variant="secondary" className="!px-3 !py-1.5 text-xs" onClick={closeAction}>
+                  Close
+                </Button>
+                <button
+                  type="button"
+                  className="ml-1 rounded-full p-2 text-slate-400 hover:bg-slate-50 hover:text-slate-600"
+                  onClick={closeAction}
+                  aria-label="Close"
+                >
+                  <X size={18} />
+                </button>
+              </div>
+            </div>
+
+            <div className="max-h-[78vh] overflow-y-auto px-6 py-5">
+              <div className="space-y-5">
               {activeAction === 'view' && (
                 <div className="space-y-4">
-                  <div>
-                    <h4 className="text-lg font-semibold text-brand-navy">Finding Detail</h4>
-                    <p className="text-sm text-slate-500">Full context for {activeItem.finding_code}</p>
-                  </div>
-                  <div className="flex flex-wrap gap-2">
-                    <Button
-                      className="!px-3 !py-1.5 text-xs"
-                      onClick={() => openAction('edit', activeItem)}
-                    >
-                      <PencilLine size={14} />
-                      Edit
-                    </Button>
-                  </div>
-                  <div className="grid grid-cols-1 gap-3 text-sm text-slate-700 sm:grid-cols-2">
+                  <div className="grid grid-cols-1 gap-3 text-sm text-slate-700 sm:grid-cols-3">
                     <div className="bg-brand-gray/60 rounded-2xl p-3">
                       <h5 className="text-xs uppercase tracking-wide text-slate-500">Directorate</h5>
                       <p className="font-semibold text-brand-navy">{formatDirectorateLabel(activeItem.directorate)}</p>
-                    </div>
-                    <div className="bg-brand-gray/60 rounded-2xl p-3">
-                      <h5 className="text-xs uppercase tracking-wide text-slate-500">Risk Level</h5>
-                      <div className="mt-1"><RiskBadge risk={activeItem.risk_level} /></div>
-                    </div>
-                    <div className="bg-brand-gray/60 rounded-2xl p-3">
-                      <h5 className="text-xs uppercase tracking-wide text-slate-500">Status</h5>
-                      <div className="mt-1"><StatusBadge status={activeItem.status} /></div>
                     </div>
                     <div className="bg-brand-gray/60 rounded-2xl p-3">
                       <h5 className="text-xs uppercase tracking-wide text-slate-500">Deadline</h5>
@@ -783,15 +845,11 @@ export default function FindingsTable({
                       <h5 className="text-xs uppercase tracking-wide text-slate-500">Company</h5>
                       <p className="font-semibold text-brand-navy">{fallbackText(activeItem.company)}</p>
                     </div>
-                    <div className="bg-brand-gray/60 rounded-2xl p-3">
-                      <h5 className="text-xs uppercase tracking-wide text-slate-500">Aging (days)</h5>
-                      <p className="font-semibold text-brand-navy">{activeItem.aging_days ?? '-'}</p>
-                    </div>
-                    <div className="bg-brand-gray/60 rounded-2xl p-3 sm:col-span-2">
+                    <div className="bg-brand-gray/60 rounded-2xl p-3 sm:col-span-3">
                       <h5 className="text-xs uppercase tracking-wide text-slate-500">Issue Title</h5>
                       <p className="font-semibold text-brand-navy">{activeItem.issue_title}</p>
                     </div>
-                    <div className="bg-brand-gray/60 rounded-2xl p-3 sm:col-span-2">
+                    <div className="bg-brand-gray/60 rounded-2xl p-3 sm:col-span-3">
                       <h5 className="text-xs uppercase tracking-wide text-slate-500">Finding Date</h5>
                       <p className="font-semibold text-brand-navy">{formatDate(activeItem.finding_date)}</p>
                     </div>
@@ -802,13 +860,13 @@ export default function FindingsTable({
                       </div>
                     )}
                     {activeItem.description && (
-                      <div className="bg-brand-gray/60 rounded-2xl p-3 sm:col-span-2">
+                      <div className="bg-brand-gray/60 rounded-2xl p-3 sm:col-span-3">
                         <h5 className="text-xs uppercase tracking-wide text-slate-500">Description</h5>
                         <p className="text-sm text-slate-700">{activeItem.description}</p>
                       </div>
                     )}
                   </div>
-                  <div className="rounded-2xl border border-slate-200/70 p-3">
+                  <div className="rounded-2xl border border-slate-200/70 bg-white p-4">
                     <div className="mb-2 flex items-center justify-between">
                       <h5 className="text-xs font-semibold uppercase tracking-wide text-brand-navy">Recent Updates</h5>
                       {logsLoading && <Loader2 className="h-3 w-3 animate-spin text-slate-500" />}
@@ -819,7 +877,7 @@ export default function FindingsTable({
                     {!logsLoading && logs.length > 0 && (
                       <ul className="space-y-2 text-xs text-slate-600">
                         {logs.slice(0, 5).map((log) => (
-                          <li key={log.id} className="rounded-2xl bg-white/60 p-2">
+                          <li key={log.id} className="rounded-2xl bg-slate-50 p-3">
                             <div className="flex items-center justify-between font-semibold text-brand-navy">
                               <span>{log.action.replace(/_/g, ' ')}</span>
                               <span className="text-[11px] text-slate-400">{formatDateTime(log.created_at)}</span>
@@ -842,9 +900,6 @@ export default function FindingsTable({
                         ))}
                       </ul>
                     )}
-                  </div>
-                  <div className="flex justify-end">
-                    <Button variant="secondary" onClick={closeAction}>Close</Button>
                   </div>
                 </div>
               )}
@@ -971,6 +1026,7 @@ export default function FindingsTable({
                   </div>
                 </form>
               )}
+              </div>
             </div>
           </div>
         </div>

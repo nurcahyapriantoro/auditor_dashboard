@@ -29,6 +29,9 @@ type DirectorateDatum = {
   closed?: number;
   total?: number;
   highRiskOpen?: number;
+  openLt30?: number;
+  open30to60?: number;
+  openGt60?: number;
 };
 
 type RiskPoint = {
@@ -180,13 +183,16 @@ export function DirectorateBar({
   filtersSlot?: ReactNode;
 }) {
   const COLOR_POOL = ['#0B3B8C', '#2563EB', '#DB2777', '#16A34A', '#F97316', '#F59E0B', '#14B8A6', '#6366F1', '#EC4899', '#22D3EE', '#84CC16', '#9333EA'];
-  const sorted = [...data].sort((a, b) => (a.value ?? 0) - (b.value ?? 0));
-  const hasData = sorted.some((entry) => (entry.value ?? 0) > 0);
-  const colorMap = new Map<string, string>();
-  sorted.forEach((entry, idx) => {
-    colorMap.set(entry.name, COLOR_POOL[idx % COLOR_POOL.length]);
-  });
-  const enriched = sorted.map((entry) => ({ ...entry, displayName: formatDirectorateLabel(entry.name) }));
+  const sorted = [...data].sort((a, b) => (b.open ?? b.value ?? 0) - (a.open ?? a.value ?? 0));
+  const hasData = sorted.some((entry) => (entry.open ?? entry.value ?? 0) > 0);
+  const enriched = sorted.map((entry) => ({
+    ...entry,
+    displayName: formatDirectorateLabel(entry.name),
+    open_total: (entry.open ?? entry.value ?? 0) as number,
+    open_lt_30: entry.openLt30 ?? 0,
+    open_30_60: entry.open30to60 ?? 0,
+    open_gt_60: entry.openGt60 ?? 0,
+  }));
 
   if (!hasData) {
     return (
@@ -207,12 +213,11 @@ export function DirectorateBar({
   const renderBarLabel = (props: any) => {
     const idx = typeof props?.index === 'number' ? props.index : -1;
     const entry = idx >= 0 ? enriched[idx] : undefined;
-    const openCount = typeof entry?.open === 'number' ? entry.open : 0;
-    const value = typeof props?.value === 'number' ? props.value : Number(props?.value ?? 0);
+    const openCount = typeof entry?.open_total === 'number' ? entry.open_total : 0;
 
     const x = (props?.x ?? 0) + (props?.width ?? 0) + 8;
     const y = (props?.y ?? 0) + (props?.height ?? 0) / 2;
-    const text = `${value}d · Open ${openCount}`;
+    const text = `Open ${openCount}`;
 
     return (
       <text
@@ -228,6 +233,29 @@ export function DirectorateBar({
     );
   };
 
+  const renderStackTooltip = ({ active, payload, label }: any) => {
+    if (!active || !payload?.length) return null;
+    const row = payload[0]?.payload;
+    const lt30 = Number(row?.open_lt_30 ?? 0);
+    const mid = Number(row?.open_30_60 ?? 0);
+    const gt60 = Number(row?.open_gt_60 ?? 0);
+    const openTotal = Number(row?.open_total ?? lt30 + mid + gt60);
+    return (
+      <div className="min-w-[220px] rounded-xl border border-brand-navy/10 bg-brand-navy/95 p-4 text-sm text-white shadow-xl">
+        <div className="flex items-center justify-between text-xs uppercase tracking-[0.2em] text-white/60">
+          <span>Remaining Days</span>
+          <span>Open {openTotal}</span>
+        </div>
+        <h4 className="mt-2 text-base font-semibold">{typeof label === 'string' ? label : ''}</h4>
+        <dl className="mt-3 space-y-1 text-xs text-white/85">
+          <div className="flex justify-between"><dt>&lt;30 days</dt><dd>{lt30} open</dd></div>
+          <div className="flex justify-between"><dt>30-60 days</dt><dd>{mid} open</dd></div>
+          <div className="flex justify-between"><dt>&gt;60 days</dt><dd>{gt60} open</dd></div>
+        </dl>
+      </div>
+    );
+  };
+
   return (
     <Card className="relative overflow-hidden !p-0">
       <div className="absolute inset-0 bg-gradient-to-br from-white via-sky-50 to-white" />
@@ -237,10 +265,20 @@ export function DirectorateBar({
           <h3 className="text-lg font-semibold text-brand-navy">Directorate Aging &amp; Load</h3>
         </div>
         <div className="flex flex-col items-end gap-2">
-          <span className="inline-flex items-center gap-2 rounded-full bg-brand-navy/10 px-3 py-1 text-xs font-medium text-brand-navy">
-            <span className="h-2 w-2 rounded-full bg-emerald-400" />
-            Avg days open
-          </span>
+          <div className="flex flex-wrap items-center justify-end gap-2 text-xs font-medium">
+            <span className="inline-flex items-center gap-2 rounded-full bg-white/60 px-3 py-1 text-brand-navy">
+              <span className="h-2 w-2 rounded-full" style={{ backgroundColor: '#E31E25' }} />
+              &lt;30 days
+            </span>
+            <span className="inline-flex items-center gap-2 rounded-full bg-white/60 px-3 py-1 text-brand-navy">
+              <span className="h-2 w-2 rounded-full" style={{ backgroundColor: '#FACC15' }} />
+              30-60 days
+            </span>
+            <span className="inline-flex items-center gap-2 rounded-full bg-white/60 px-3 py-1 text-brand-navy">
+              <span className="h-2 w-2 rounded-full" style={{ backgroundColor: '#16A34A' }} />
+              &gt;60 days
+            </span>
+          </div>
           {filtersSlot ? <div className="flex flex-wrap justify-end gap-2">{filtersSlot}</div> : null}
         </div>
       </div>
@@ -253,7 +291,7 @@ export function DirectorateBar({
               tick={{ fill: '#94A3B8', fontSize: 11 }}
               tickLine={false}
               axisLine={{ stroke: '#CBD5F5' }}
-              label={{ value: 'Avg Days Open', position: 'insideBottomRight', offset: -10, style: { fill: '#0A2A66', fontSize: 12, fontWeight: 600 } }}
+              label={{ value: 'Open Findings (count)', position: 'insideBottomRight', offset: -10, style: { fill: '#0A2A66', fontSize: 12, fontWeight: 600 } }}
             />
             <YAxis
               type="category"
@@ -266,25 +304,43 @@ export function DirectorateBar({
               label={{ value: 'Directorate', angle: -90, position: 'insideLeft', offset: -35, style: { fill: '#0A2A66', fontSize: 12, fontWeight: 600 } }}
             />
             <Tooltip
-              formatter={(value: any) => [`${value} days`, 'Average days open']}
-              labelFormatter={(label) => (typeof label === 'string' ? label : '')}
-              contentStyle={{ backgroundColor: '#0A2A66', borderRadius: 12, border: 'none', color: '#fff', boxShadow: '0 10px 30px rgba(10,42,102,0.25)' }}
-              itemStyle={{ color: '#fff' }}
+              content={renderStackTooltip}
               cursor={{ fill: 'rgba(37, 99, 235, 0.08)' }}
+              labelFormatter={(label) => (typeof label === 'string' ? label : '')}
             />
             <Bar
-              dataKey="value"
-              radius={[12, 12, 12, 12]}
+              dataKey="open_lt_30"
+              stackId="open"
+              fill="#E31E25"
+              radius={[12, 0, 0, 12]}
+              onClick={(payload: any) => {
+                const name = payload?.payload?.name;
+                if (typeof name === 'string' && onSelectDirectorate) onSelectDirectorate(name);
+              }}
+              style={{ cursor: onSelectDirectorate ? 'pointer' : 'default' }}
+            />
+            <Bar
+              dataKey="open_30_60"
+              stackId="open"
+              fill="#FACC15"
+              onClick={(payload: any) => {
+                const name = payload?.payload?.name;
+                if (typeof name === 'string' && onSelectDirectorate) onSelectDirectorate(name);
+              }}
+              style={{ cursor: onSelectDirectorate ? 'pointer' : 'default' }}
+            />
+            <Bar
+              dataKey="open_gt_60"
+              stackId="open"
+              fill="#16A34A"
+              radius={[0, 12, 12, 0]}
               onClick={(payload: any) => {
                 const name = payload?.payload?.name;
                 if (typeof name === 'string' && onSelectDirectorate) onSelectDirectorate(name);
               }}
               style={{ cursor: onSelectDirectorate ? 'pointer' : 'default' }}
             >
-              {enriched.map((entry, idx) => (
-                <Cell key={`bar-cell-${entry.name}`} fill={colorMap.get(entry.name) || COLOR_POOL[idx % COLOR_POOL.length]} />
-              ))}
-              <LabelList dataKey="value" content={renderBarLabel} />
+              <LabelList dataKey="open_total" content={renderBarLabel} />
             </Bar>
           </BarChart>
         </ResponsiveContainer>
@@ -298,11 +354,11 @@ export function DirectorateBar({
                 <span className="flex items-center gap-3">
                   <span
                     className="h-2.5 w-2.5 rounded-full"
-                    style={{ backgroundColor: colorMap.get(entry.name) || COLOR_POOL[idx % COLOR_POOL.length] }}
+                    style={{ backgroundColor: COLOR_POOL[idx % COLOR_POOL.length] }}
                   />
                   {entry.displayName}
                 </span>
-                <span className="font-semibold text-brand-navy/80">{entry.value} days</span>
+                <span className="font-semibold text-brand-navy/80">Open {entry.open_total}</span>
               </div>
               <div className="flex flex-wrap items-center gap-3 text-xs text-brand-navy/70">
                 <span>Open {entry.open ?? 0}</span>
@@ -446,12 +502,27 @@ export function RiskDeadlineScatter({
 export function PicWorkloadChart({
   data,
   filtersSlot,
+  onSelectPic,
 }: {
   data: PicSummary[];
   filtersSlot?: ReactNode;
+  onSelectPic?: (picName: string) => void;
 }) {
   const sorted = [...data].sort((a, b) => (b.open ?? 0) - (a.open ?? 0)).slice(0, 8);
   const hasData = sorted.some((d) => (d.total ?? 0) > 0);
+
+  const renderOpenLabel = (props: any) => {
+    const idx = typeof props?.index === 'number' ? props.index : -1;
+    const row = idx >= 0 ? sorted[idx] : undefined;
+    const openCount = typeof row?.open === 'number' ? row.open : 0;
+    const x = (props?.x ?? 0) + (props?.width ?? 0) + 8;
+    const y = (props?.y ?? 0) + (props?.height ?? 0) / 2;
+    return (
+      <text x={x} y={y} dy={4} fill="#0A2A66" fontSize={12} textAnchor="start">
+        {`Open ${openCount}`}
+      </text>
+    );
+  };
 
   if (!hasData) {
     return (
@@ -485,14 +556,68 @@ export function PicWorkloadChart({
           <BarChart data={sorted} layout="vertical" barGap={6} barCategoryGap="20%">
             <CartesianGrid strokeDasharray="3 3" stroke="#F8D7DA" horizontal={false} />
             <XAxis type="number" hide />
-            <YAxis type="category" dataKey="pic" width={0} tick={false} />
+            <YAxis
+              type="category"
+              dataKey="pic"
+              width={240}
+              tick={{ fill: '#0A2A66', fontSize: 12, fontWeight: 600 }}
+              tickLine={false}
+              axisLine={false}
+              interval={0}
+              tickFormatter={(value: any) => {
+                const label = typeof value === 'string' ? value : String(value ?? '');
+                return label.length > 28 ? `${label.slice(0, 28)}…` : label;
+              }}
+            />
             <Tooltip
               formatter={(value: any, name: any) => [`${value}`, name === 'open' ? 'Open' : 'Closed']}
               contentStyle={{ backgroundColor: '#0A2A66', borderRadius: 12, border: 'none', color: '#fff', boxShadow: '0 10px 30px rgba(10,42,102,0.25)' }}
               itemStyle={{ color: '#fff' }}
             />
-            <Bar dataKey="open" stackId="a" radius={[12, 12, 12, 12]} fill="#E31E25" />
-            <Bar dataKey="closed" stackId="a" radius={[12, 12, 12, 12]} fill="#0A2A66" />
+            <Bar
+              dataKey="open"
+              stackId="a"
+              radius={[12, 12, 12, 12]}
+              fill="#E31E25"
+              onClick={(payload: any) => {
+                const name = payload?.payload?.pic;
+                if (typeof name === 'string' && onSelectPic) onSelectPic(name);
+              }}
+              style={{ cursor: onSelectPic ? 'pointer' : 'default' }}
+            >
+              <LabelList
+                dataKey="open"
+                content={(props: any) => {
+                  const idx = typeof props?.index === 'number' ? props.index : -1;
+                  const row = idx >= 0 ? sorted[idx] : undefined;
+                  const closed = typeof row?.closed === 'number' ? row.closed : 0;
+                  if (closed > 0) return null;
+                  return renderOpenLabel(props);
+                }}
+              />
+            </Bar>
+            <Bar
+              dataKey="closed"
+              stackId="a"
+              radius={[12, 12, 12, 12]}
+              fill="#0A2A66"
+              onClick={(payload: any) => {
+                const name = payload?.payload?.pic;
+                if (typeof name === 'string' && onSelectPic) onSelectPic(name);
+              }}
+              style={{ cursor: onSelectPic ? 'pointer' : 'default' }}
+            >
+              <LabelList
+                dataKey="closed"
+                content={(props: any) => {
+                  const idx = typeof props?.index === 'number' ? props.index : -1;
+                  const row = idx >= 0 ? sorted[idx] : undefined;
+                  const closed = typeof row?.closed === 'number' ? row.closed : 0;
+                  if (closed <= 0) return null;
+                  return renderOpenLabel(props);
+                }}
+              />
+            </Bar>
           </BarChart>
         </ResponsiveContainer>
       </div>

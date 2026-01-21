@@ -1,6 +1,6 @@
 "use client";
 import { useEffect, useMemo, useState } from 'react';
-import { AgingDonut, DirectorateBar, RiskDeadlineScatter, PicWorkloadChart, TrendsAreaChart, RootCauseBreakdown } from "./Charts";
+import { AgingDonut, DirectorateBar, PicWorkloadChart, RootCauseBreakdown } from "./Charts";
 import Card from "./ui/Card";
 import Button from "./ui/Button";
 import { exportDashboardToExcel } from "../lib/exportDashboard";
@@ -32,6 +32,9 @@ type DirectoratePerformanceDatum = {
   closed?: number;
   total?: number;
   highRiskOpen?: number;
+  openLt30?: number;
+  open30to60?: number;
+  openGt60?: number;
 };
 
 type RiskScatterPoint = {
@@ -52,6 +55,25 @@ type PicWorkloadDatum = {
   closed: number;
   total: number;
   nearest_deadline?: string | null;
+};
+
+type PicDetailsItem = {
+  finding_code: string;
+  directorate?: string | null;
+  issue_title?: string | null;
+  risk_level?: string | null;
+  pic_status: string;
+  finding_status?: string | null;
+  deadline_date?: string | null;
+};
+
+type PicDetailsResponse = {
+  pic: string;
+  open: number;
+  closed: number;
+  total: number;
+  nearest_deadline?: string | null;
+  items: PicDetailsItem[];
 };
 
 type TrendDatum = {
@@ -80,6 +102,7 @@ type DirectorateDetailsFinding = {
   status?: string | null;
   finding_date?: string | null;
   deadline_date?: string | null;
+  remaining_days?: number | null;
   aging_days: number;
   pics: string[];
 };
@@ -89,7 +112,10 @@ type DirectorateDetailsResponse = {
   open_findings: number;
   pics: DirectorateDetailsPic[];
   findings: DirectorateDetailsFinding[];
+  bucket?: string | null;
 };
+
+type DirectorateBucketFilter = 'all' | 'lt30' | '30-60' | 'gt60';
 
 type AgingProfileDetailItem = {
   finding_code: string;
@@ -119,32 +145,24 @@ export default function DashboardInteractive() {
   const [overviewDonutData, setOverviewDonutData] = useState<{name:string; value:number}[]>([]);
   const [donutData, setDonutData] = useState<{name:string; value:number}[]>([]);
   const [directorateData, setDirectorateData] = useState<DirectoratePerformanceDatum[]>([]);
-  const [riskDeadlineData, setRiskDeadlineData] = useState<RiskScatterPoint[]>([]);
   const [picWorkloadData, setPicWorkloadData] = useState<PicWorkloadDatum[]>([]);
-  const [trendData, setTrendData] = useState<TrendDatum[]>([]);
   const [rootCauseData, setRootCauseData] = useState<RootCauseSectionData[]>([]);
 
   const [directorateOptions, setDirectorateOptions] = useState<string[]>([]);
 
   const [donutFilters, setDonutFilters] = useState<ChartFilterState>({ startDate: '', endDate: '', status: '', directorate: '' });
   const [directorateFilters, setDirectorateFilters] = useState<ChartFilterState>({ startDate: '', endDate: '', status: '', directorate: '' });
-  const [riskFilters, setRiskFilters] = useState<ChartFilterState>({ startDate: '', endDate: '', status: '', directorate: '' });
   const [picFilters, setPicFilters] = useState<ChartFilterState>({ startDate: '', endDate: '', status: '', directorate: '' });
-  const [trendFilters, setTrendFilters] = useState<ChartFilterState>({ startDate: '', endDate: '', status: '', directorate: '' });
   const [rootCauseFilters, setRootCauseFilters] = useState<ChartFilterState>({ startDate: '', endDate: '', status: '', directorate: '' });
 
   const [donutLoading, setDonutLoading] = useState(false);
   const [directorateLoading, setDirectorateLoading] = useState(false);
-  const [riskLoading, setRiskLoading] = useState(false);
   const [picLoading, setPicLoading] = useState(false);
-  const [trendLoading, setTrendLoading] = useState(false);
   const [rootLoading, setRootLoading] = useState(false);
 
   const [donutError, setDonutError] = useState<string | null>(null);
   const [directorateError, setDirectorateError] = useState<string | null>(null);
-  const [riskError, setRiskError] = useState<string | null>(null);
   const [picError, setPicError] = useState<string | null>(null);
-  const [trendError, setTrendError] = useState<string | null>(null);
   const [rootError, setRootError] = useState<string | null>(null);
   const [exporting, setExporting] = useState(false);
 
@@ -152,6 +170,13 @@ export default function DashboardInteractive() {
   const [directorateDetailLoading, setDirectorateDetailLoading] = useState(false);
   const [directorateDetailError, setDirectorateDetailError] = useState<string | null>(null);
   const [directorateDetail, setDirectorateDetail] = useState<DirectorateDetailsResponse | null>(null);
+  const [directorateDetailDirectorate, setDirectorateDetailDirectorate] = useState<string | null>(null);
+  const [directorateBucketFilter, setDirectorateBucketFilter] = useState<DirectorateBucketFilter>('all');
+
+  const [picDetailOpen, setPicDetailOpen] = useState(false);
+  const [picDetailLoading, setPicDetailLoading] = useState(false);
+  const [picDetailError, setPicDetailError] = useState<string | null>(null);
+  const [picDetail, setPicDetail] = useState<PicDetailsResponse | null>(null);
 
   const [agingDetailOpen, setAgingDetailOpen] = useState(false);
   const [agingDetailLoading, setAgingDetailLoading] = useState(false);
@@ -215,16 +240,18 @@ export default function DashboardInteractive() {
     return Math.min(100, Math.round((urgentCount / overviewDonutTotal) * 100));
   }, [overviewDonutTotal, urgentCount]);
 
-  const openDirectorateDetails = async (directorateName: string) => {
+  const fetchDirectorateDetails = async (directorateName: string, bucket: DirectorateBucketFilter, reset: boolean) => {
     if (!directorateName) return;
     setDirectorateDetailOpen(true);
     setDirectorateDetailLoading(true);
     setDirectorateDetailError(null);
-    setDirectorateDetail(null);
+    if (reset) setDirectorateDetail(null);
     try {
       const params = new URLSearchParams({ directorate: directorateName });
       if (directorateFilters.startDate) params.set('start_date', directorateFilters.startDate);
       if (directorateFilters.endDate) params.set('end_date', directorateFilters.endDate);
+      if (bucket !== 'all') params.set('bucket', bucket);
+
       const res = await fetch(`${API_BASE}/api/v1/analytics/directorate-details?${params.toString()}`, { credentials: 'include' });
       const json = await res.json();
       if (!res.ok) throw new Error(json.detail || 'Failed to load directorate details');
@@ -233,6 +260,41 @@ export default function DashboardInteractive() {
       setDirectorateDetailError(e?.message || 'Failed to load directorate details');
     } finally {
       setDirectorateDetailLoading(false);
+    }
+  };
+
+  const openDirectorateDetails = async (directorateName: string) => {
+    if (!directorateName) return;
+    setDirectorateDetailDirectorate(directorateName);
+    await fetchDirectorateDetails(directorateName, directorateBucketFilter, true);
+  };
+
+  const applyDirectorateBucketFilter = async (nextBucket: DirectorateBucketFilter) => {
+    setDirectorateBucketFilter(nextBucket);
+    if (!directorateDetailDirectorate) return;
+    await fetchDirectorateDetails(directorateDetailDirectorate, nextBucket, false);
+  };
+
+  const openPicDetails = async (picName: string) => {
+    if (!picName) return;
+    setPicDetailOpen(true);
+    setPicDetailLoading(true);
+    setPicDetailError(null);
+    setPicDetail(null);
+    try {
+      const params = new URLSearchParams({ pic: picName });
+      if (picFilters.startDate) params.set('start_date', picFilters.startDate);
+      if (picFilters.endDate) params.set('end_date', picFilters.endDate);
+      if (picFilters.status) params.set('status_filter', picFilters.status);
+      if (picFilters.directorate) params.set('directorate_filter', picFilters.directorate);
+      const res = await fetch(`${API_BASE}/api/v1/analytics/pic-details?${params.toString()}`, { credentials: 'include' });
+      const json = await res.json();
+      if (!res.ok) throw new Error(json.detail || 'Failed to load PIC details');
+      setPicDetail(json as PicDetailsResponse);
+    } catch (e: any) {
+      setPicDetailError(e?.message || 'Failed to load PIC details');
+    } finally {
+      setPicDetailLoading(false);
     }
   };
 
@@ -311,11 +373,14 @@ export default function DashboardInteractive() {
       const mapped: DirectoratePerformanceDatum[] = Array.isArray(json)
         ? json.map((item: any) => ({
             name: item.directorate || 'Unassigned',
-            value: Math.round(item.avg_aging ?? 0),
+            value: item.open ?? 0,
             open: item.open ?? 0,
             closed: item.closed ?? 0,
             total: item.total ?? ((item.open ?? 0) + (item.closed ?? 0)),
             highRiskOpen: item.high_risk_open ?? 0,
+            openLt30: item.open_lt_30 ?? 0,
+            open30to60: item.open_30_60 ?? 0,
+            openGt60: item.open_gt_60 ?? 0,
           }))
         : [];
       setDirectorateData(mapped);
@@ -326,12 +391,9 @@ export default function DashboardInteractive() {
     }
   };
 
-  const loadRisk = async (filters: ChartFilterState) => {
-    setRiskLoading(true);
-    setRiskError(null);
+  const loadRiskOverview = async () => {
     try {
-      const params = buildParams(filters);
-      const res = await fetch(`${API_BASE}/api/v1/analytics/risk-deadline?${params.toString()}`, { credentials: 'include' });
+      const res = await fetch(`${API_BASE}/api/v1/analytics/risk-deadline`, { credentials: 'include' });
       const json = await res.json();
       if (!res.ok) throw new Error(json.detail || 'Failed to load risk vs deadline');
       const mapped: RiskScatterPoint[] = Array.isArray(json)
@@ -347,14 +409,9 @@ export default function DashboardInteractive() {
             assignment_name: item.assignment_name ?? null,
           }))
         : [];
-      setRiskDeadlineData(mapped);
-      if (!filters.startDate && !filters.endDate && !filters.status && !filters.directorate) {
-        setOverviewRiskDeadlineData(mapped);
-      }
-    } catch (e: any) {
-      setRiskError(e?.message || 'Failed to load risk vs deadline');
-    } finally {
-      setRiskLoading(false);
+      setOverviewRiskDeadlineData(mapped);
+    } catch {
+      setOverviewRiskDeadlineData([]);
     }
   };
 
@@ -383,28 +440,6 @@ export default function DashboardInteractive() {
     }
   };
 
-  const loadTrends = async (filters: ChartFilterState) => {
-    setTrendLoading(true);
-    setTrendError(null);
-    try {
-      const params = buildParams(filters);
-      const res = await fetch(`${API_BASE}/api/v1/analytics/trends?${params.toString()}`, { credentials: 'include' });
-      const json = await res.json();
-      if (!res.ok) throw new Error(json.detail || 'Failed to load trends');
-      const mapped: TrendDatum[] = Array.isArray(json)
-        ? json.map((item: any) => ({
-            period: item.period,
-            opened: item.opened ?? 0,
-            closed: item.closed ?? 0,
-          }))
-        : [];
-      setTrendData(mapped);
-    } catch (e: any) {
-      setTrendError(e?.message || 'Failed to load trends');
-    } finally {
-      setTrendLoading(false);
-    }
-  };
 
   const loadRootCauses = async (filters: ChartFilterState) => {
     setRootLoading(true);
@@ -438,6 +473,7 @@ export default function DashboardInteractive() {
   useEffect(() => {
     loadStats();
     loadOverviewMetrics();
+    loadRiskOverview();
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
 
@@ -452,19 +488,9 @@ export default function DashboardInteractive() {
   }, [directorateFilters]);
 
   useEffect(() => {
-    loadRisk(riskFilters);
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [riskFilters]);
-
-  useEffect(() => {
     loadPic(picFilters);
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [picFilters]);
-
-  useEffect(() => {
-    loadTrends(trendFilters);
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [trendFilters]);
 
   useEffect(() => {
     loadRootCauses(rootCauseFilters);
@@ -480,9 +506,9 @@ export default function DashboardInteractive() {
         filters: {},
         donutData,
         directorateData,
-        riskDeadlineData,
+        riskDeadlineData: overviewRiskDeadlineData,
         picWorkloadData,
-        trendData,
+        trendData: [],
         rootCauseData,
         overview: {
           openTotal,
@@ -607,29 +633,6 @@ export default function DashboardInteractive() {
             </div>
             <div className="grid grid-cols-1 gap-4">
               <div className="relative">
-                {riskLoading && (
-                  <div className="pointer-events-none absolute inset-0 z-10">
-                    <div className="h-full w-full animate-pulse rounded-2xl bg-gradient-to-br from-slate-100/80 to-slate-200/60" />
-                  </div>
-                )}
-                <RiskDeadlineScatter
-                  data={riskDeadlineData}
-                  filtersSlot={
-                    <ChartInlineFilters
-                      value={riskFilters}
-                      onChange={setRiskFilters}
-                      directorateOptions={directorateOptions}
-                      showDirectorate
-                      showStatus
-                      showDates
-                    />
-                  }
-                />
-                {riskError && <div className="mt-2 text-sm text-red-600">{riskError}</div>}
-              </div>
-            </div>
-            <div className="grid grid-cols-1 gap-4 lg:grid-cols-2">
-              <div className="relative">
                 {picLoading && (
                   <div className="pointer-events-none absolute inset-0 z-10">
                     <div className="h-full w-full animate-pulse rounded-2xl bg-gradient-to-br from-slate-100/80 to-slate-200/60" />
@@ -637,6 +640,7 @@ export default function DashboardInteractive() {
                 )}
                 <PicWorkloadChart
                   data={picWorkloadData}
+                  onSelectPic={openPicDetails}
                   filtersSlot={
                     <ChartInlineFilters
                       value={picFilters}
@@ -649,27 +653,6 @@ export default function DashboardInteractive() {
                   }
                 />
                 {picError && <div className="mt-2 text-sm text-red-600">{picError}</div>}
-              </div>
-              <div className="relative">
-                {trendLoading && (
-                  <div className="pointer-events-none absolute inset-0 z-10">
-                    <div className="h-full w-full animate-pulse rounded-2xl bg-gradient-to-br from-slate-100/80 to-slate-200/60" />
-                  </div>
-                )}
-                <TrendsAreaChart
-                  data={trendData}
-                  filtersSlot={
-                    <ChartInlineFilters
-                      value={trendFilters}
-                      onChange={setTrendFilters}
-                      directorateOptions={directorateOptions}
-                      showDirectorate
-                      showStatus
-                      showDates
-                    />
-                  }
-                />
-                {trendError && <div className="mt-2 text-sm text-red-600">{trendError}</div>}
               </div>
             </div>
             <div className="relative">
@@ -714,6 +697,38 @@ export default function DashboardInteractive() {
                 {directorateDetail?.open_findings != null && (
                   <p className="mt-1 text-sm text-slate-500">Open findings: <span className="font-semibold text-brand-navy">{directorateDetail.open_findings}</span></p>
                 )}
+
+                <div className="mt-3 flex flex-wrap items-center gap-2 text-xs">
+                  <span className="text-slate-500">Filter remaining days:</span>
+                  <button
+                    type="button"
+                    onClick={() => applyDirectorateBucketFilter('all')}
+                    className={`rounded-full px-3 py-1 font-medium transition ${directorateBucketFilter === 'all' ? 'bg-slate-900 text-white' : 'bg-slate-100 text-slate-700 hover:bg-slate-200'}`}
+                  >
+                    All
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => applyDirectorateBucketFilter('lt30')}
+                    className={`rounded-full px-3 py-1 font-medium transition ${directorateBucketFilter === 'lt30' ? 'bg-brand-red text-white' : 'bg-brand-red/10 text-brand-red hover:bg-brand-red/15'}`}
+                  >
+                    &lt;30
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => applyDirectorateBucketFilter('30-60')}
+                    className={`rounded-full px-3 py-1 font-medium transition ${directorateBucketFilter === '30-60' ? 'bg-amber-500 text-white' : 'bg-amber-100 text-amber-800 hover:bg-amber-200'}`}
+                  >
+                    30–60
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => applyDirectorateBucketFilter('gt60')}
+                    className={`rounded-full px-3 py-1 font-medium transition ${directorateBucketFilter === 'gt60' ? 'bg-emerald-600 text-white' : 'bg-emerald-100 text-emerald-800 hover:bg-emerald-200'}`}
+                  >
+                    &gt;60
+                  </button>
+                </div>
               </div>
               <Button variant="secondary" onClick={() => setDirectorateDetailOpen(false)}>Close</Button>
             </div>
@@ -759,7 +774,7 @@ export default function DashboardInteractive() {
                   <Card className="bg-white shadow-none">
                     <div className="space-y-3">
                       <div className="flex items-center justify-between">
-                        <h4 className="text-sm font-semibold text-brand-navy">Open findings (aging)</h4>
+                        <h4 className="text-sm font-semibold text-brand-navy">Open findings</h4>
                         <p className="text-xs text-slate-500">Sorted by aging desc</p>
                       </div>
                       <div className="space-y-2">
@@ -773,6 +788,13 @@ export default function DashboardInteractive() {
                               </div>
                               <div className="shrink-0 text-right">
                                 <p className="text-sm font-semibold text-brand-navy">{f.aging_days}d</p>
+                                {typeof f.remaining_days === 'number' && (
+                                  <p
+                                    className={`mt-1 text-xs font-medium ${f.remaining_days < 0 ? 'text-brand-red' : f.remaining_days <= 30 ? 'text-brand-red' : f.remaining_days <= 60 ? 'text-amber-700' : 'text-emerald-700'}`}
+                                  >
+                                    {f.remaining_days < 0 ? `Overdue ${Math.abs(f.remaining_days)}d` : `${f.remaining_days}d left`}
+                                  </p>
+                                )}
                                 {f.risk_level && (
                                   <p className={`mt-1 text-xs font-medium ${f.risk_level === 'High' ? 'text-brand-red' : 'text-slate-500'}`}>{f.risk_level}</p>
                                 )}
@@ -786,6 +808,110 @@ export default function DashboardInteractive() {
                       </div>
                     </div>
                   </Card>
+                </div>
+              )}
+            </div>
+          </div>
+        </div>
+      )}
+
+      {picDetailOpen && (
+        <div className="fixed inset-0 z-50 flex items-center justify-center px-4 py-6">
+          <button
+            className="absolute inset-0 bg-slate-950/40 backdrop-blur-sm"
+            onClick={() => setPicDetailOpen(false)}
+            aria-label="Close"
+          />
+          <div className="relative w-full max-w-6xl overflow-hidden rounded-3xl bg-white shadow-2xl">
+            <div className="flex flex-col gap-4 border-b border-slate-100 px-6 py-5 sm:flex-row sm:items-start sm:justify-between">
+              <div className="min-w-0">
+                <p className="text-xs uppercase tracking-[0.3em] text-slate-400">PIC Drill-down</p>
+                <h3 className="mt-1 truncate text-lg font-semibold text-brand-navy">{picDetail?.pic || 'PIC Details'}</h3>
+                <div className="mt-3 flex flex-wrap items-center gap-2 text-xs">
+                  <span className="inline-flex items-center gap-2 rounded-full bg-brand-red/10 px-3 py-1 font-medium text-brand-red">
+                    <span className="h-2 w-2 rounded-full bg-brand-red" /> Open {picDetail?.open ?? 0}
+                  </span>
+                  <span className="inline-flex items-center gap-2 rounded-full bg-brand-navy/10 px-3 py-1 font-medium text-brand-navy">
+                    <span className="h-2 w-2 rounded-full bg-brand-navy" /> Closed {picDetail?.closed ?? 0}
+                  </span>
+                  <span className="inline-flex items-center gap-2 rounded-full bg-slate-100 px-3 py-1 font-medium text-slate-700">
+                    Total {picDetail?.total ?? 0}
+                  </span>
+                  {picDetail?.nearest_deadline ? (
+                    <span className="inline-flex items-center gap-2 rounded-full bg-amber-100 px-3 py-1 font-medium text-amber-800">
+                      Nearest due {String(picDetail.nearest_deadline).split('T')[0]}
+                    </span>
+                  ) : null}
+                </div>
+              </div>
+              <div className="flex shrink-0 items-center gap-2">
+                <Button variant="secondary" onClick={() => setPicDetailOpen(false)}>Close</Button>
+              </div>
+            </div>
+
+            <div className="max-h-[72vh] overflow-y-auto px-6 py-5">
+              {picDetailLoading && (
+                <div className="rounded-2xl bg-slate-50 p-6 text-sm text-slate-600">Loading PIC details…</div>
+              )}
+              {picDetailError && (
+                <div className="rounded-2xl border border-red-200 bg-red-50 p-4 text-sm text-red-700">{picDetailError}</div>
+              )}
+
+              {!picDetailLoading && !picDetailError && (
+                <div className="overflow-hidden rounded-2xl border border-slate-100">
+                  <div className="sticky top-0 z-10 hidden grid-cols-12 bg-slate-50/95 px-4 py-3 text-xs font-semibold text-slate-600 backdrop-blur md:grid">
+                    <div className="col-span-2">Finding</div>
+                    <div className="col-span-4">Directorate</div>
+                    <div className="col-span-3">Issue</div>
+                    <div className="col-span-1">Risk</div>
+                    <div className="col-span-1">PIC</div>
+                    <div className="col-span-1 text-right">Deadline</div>
+                  </div>
+                  <div className="divide-y divide-slate-100">
+                    {(picDetail?.items || []).map((item, idx) => {
+                      const deadline = item.deadline_date ? String(item.deadline_date).split('T')[0] : '-';
+                      const risk = (item.risk_level || '-').toString();
+                      const riskClass = risk === 'High'
+                        ? 'bg-brand-red/10 text-brand-red'
+                        : risk === 'Medium'
+                          ? 'bg-amber-100 text-amber-800'
+                          : 'bg-slate-100 text-slate-700';
+                      const statusClass = item.pic_status === 'Closed'
+                        ? 'bg-slate-100 text-slate-700'
+                        : 'bg-emerald-100 text-emerald-800';
+
+                      return (
+                        <div
+                          key={`${item.finding_code}-${item.deadline_date ?? ''}-${item.pic_status}`}
+                          className={`px-4 py-3 text-sm ${idx % 2 === 0 ? 'bg-white' : 'bg-slate-50/40'} hover:bg-sky-50/60`}
+                        >
+                          <div className="grid grid-cols-1 gap-2 md:grid-cols-12 md:items-center md:gap-3">
+                            <div className="md:col-span-2">
+                              <div className="font-semibold text-brand-navy">{item.finding_code}</div>
+                            </div>
+                            <div className="md:col-span-4">
+                              <div className="text-slate-700">{formatDirectorateLabel(item.directorate || '')}</div>
+                            </div>
+                            <div className="md:col-span-3">
+                              <div className="text-slate-700 md:line-clamp-1">{item.issue_title || '-'}</div>
+                            </div>
+                            <div className="flex flex-wrap items-center gap-2 md:col-span-1">
+                              <span className={`inline-flex items-center rounded-full px-2 py-0.5 text-xs font-semibold ${riskClass}`}>{risk}</span>
+                            </div>
+                            <div className="flex flex-wrap items-center gap-2 md:col-span-1">
+                              <span className={`inline-flex items-center rounded-full px-2 py-0.5 text-xs font-semibold ${statusClass}`}>{item.pic_status}</span>
+                            </div>
+                            <div className="md:col-span-1 md:text-right">
+                              <div className="text-slate-700">{deadline}</div>
+                            </div>
+                          </div>
+                        </div>
+                      );
+                    })}
+                    {(!picDetail?.items || picDetail.items.length === 0) && (
+                      <div className="px-4 py-8 text-sm text-slate-600">No items for this PIC in the selected filters.</div>
+                    )}
+                  </div>
                 </div>
               )}
             </div>
