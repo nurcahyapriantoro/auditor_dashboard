@@ -14,10 +14,10 @@ export default function ChartsDocsIndexPage() {
       <div className="space-y-2">
         <h1 className="text-2xl font-semibold text-brand-navy">Panduan Chart</h1>
         <p className="text-sm text-slate-600">
-          Halaman ini menjelaskan tiap chart di dashboard: sumber data dari Excel, preprocessing, dan cara perhitungannya.
+          Halaman ini menjelaskan chart yang saat ini tampil di <span className="font-semibold">/dashboard</span>: sumber data dari Excel, preprocessing saat upload, dan cara perhitungannya.
         </p>
         <p className="text-xs text-slate-500">
-          Catatan: filter (tanggal, status, directorate) diterapkan via query params di endpoint chart terkait.
+          Catatan: filter (tanggal, status, directorate) diterapkan via query params di endpoint chart terkait. Beberapa chart juga punya drill-down modal ketika elemen chart diklik.
         </p>
       </div>
 

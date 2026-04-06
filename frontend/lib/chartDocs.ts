@@ -17,9 +17,12 @@ export const CHART_DOCS: ChartDoc[] = [
   {
     slug: "aging-profile",
     title: "Aging Profile (Donut)",
-    subtitle: "Komposisi temuan berdasarkan kedekatan deadline kuartal.",
+    subtitle: "Komposisi temuan berdasarkan bucket remaining_days (<30, 30-60, >60) yang dihitung relatif ke akhir kuartal saat upload.",
     relatedComponent: "AgingDonut",
-    apiEndpoints: ["GET /api/v1/metrics"],
+    apiEndpoints: [
+      "GET /api/v1/metrics",
+      "GET /api/v1/analytics/aging-profile-details (drill-down modal)",
+    ],
     excelSheet: SHEET_NAME,
     excelColumns: [
       "Finding Date / Created Date",
@@ -43,13 +46,14 @@ export const CHART_DOCS: ChartDoc[] = [
       "Catatan: bucket ini berdasarkan 'quarter_cutoff' (akhir kuartal), bukan 'hari ini'.",
     ],
     filterNotes: [
-      "Filter UI (tanggal, status, directorate) benar-benar diterapkan untuk chart ini via query params ke /api/v1/metrics.",
+      "Filter UI (tanggal, status, directorate) diterapkan via query params ke /api/v1/metrics.",
+      "Klik bucket pada donut membuka drill-down via /api/v1/analytics/aging-profile-details?bucket=<30 Days|30-60 Days|>60 Days (+ filter yang sama).",
     ],
   },
   {
     slug: "directorate-aging-load",
-    title: "Directorate Aging & Load (Bar)",
-    subtitle: "Rata-rata hari open per directorate + beban Open/Closed/Total.",
+    title: "Directorate Open Load (Stacked Bar)",
+    subtitle: "Jumlah temuan Open per directorate, dibagi 3 bucket remaining_days (<30, 30-60, >60).",
     relatedComponent: "DirectorateBar",
     apiEndpoints: [
       "GET /api/v1/analytics/directorate-performance",
@@ -61,50 +65,26 @@ export const CHART_DOCS: ChartDoc[] = [
       "Finding Date / Created Date",
       "Status",
       "PIC Auditee 1..4 (untuk infer directorate bila kolom Directorate tidak konsisten)",
+      "Deadline / Revised End Date / End Date (untuk remaining_days bucket)",
     ],
     preprocessingSteps: [
       "directorate bisa berasal dari kolom 'Directorate' atau diinfer dari 'PIC Name/PIC Auditee' (keyword mapping).",
-      "aging_days dihitung saat upload: max((today - finding_date).days, 0).",
-      "risk_level juga di-derive dari aging_days (Low <30, Medium 30-90, High >90).",
+      "aging_days dihitung saat upload: max((today - finding_date).days, 0) untuk status Open; kalau status jadi Closed (semua PIC closed) maka aging_days diset 0.",
+      "risk_level di-derive dari aging_days (Low <30, Medium 30-90, High >90).",
+      "remaining_days dihitung relatif ke akhir kuartal saat upload (lihat chart Aging Profile).",
     ],
     calculationNotes: [
-      "avg remaining days (bar) = AVG(audit_findings.remaining_days) untuk status Open (exclude NULL) per directorate.",
-      "Open/Closed/Total = COUNT status per directorate.",
-      "High Risk Open = COUNT(status='Open' AND risk_level='High') per directorate.",
+      "Stacked bar menggunakan 3 metrik dari /api/v1/analytics/directorate-performance:",
+      "- open_lt_30  = COUNT(status='Open' AND remaining_days < 30)",
+      "- open_30_60  = COUNT(status='Open' AND 30 <= remaining_days <= 60)",
+      "- open_gt_60  = COUNT(status='Open' AND remaining_days > 60)",
+      "Total open pada label bar = open_lt_30 + open_30_60 + open_gt_60 (atau field open dari API).",
+      "Kartu ringkas di bawah chart juga menampilkan Open/Closed/Total + High Risk Open (risk_level='High' AND status='Open').",
     ],
     filterNotes: [
-      "Query params filter sudah diproses oleh endpoint ini: start_date, end_date, status_filter, directorate_filter.",
-      "Endpoint drill-down /api/v1/analytics/directorate-details mendukung start_date & end_date, dan default menampilkan Open findings untuk directorate yang dipilih.",
-      "Tambahan: query param bucket untuk filter remaining_days: lt30 | 30-60 | gt60 (contoh: bucket=lt30).",
-    ],
-  },
-  {
-    slug: "risk-vs-deadline",
-    title: "Risk vs Deadline (Scatter)",
-    subtitle: "Radar eskalasi: Days Remaining vs Aging, dengan warna bucket urgensi.",
-    relatedComponent: "RiskDeadlineScatter",
-    apiEndpoints: ["GET /api/v1/analytics/risk-deadline"],
-    excelSheet: SHEET_NAME,
-    excelColumns: [
-      "Finding Code / Unique Reference",
-      "Directorate",
-      "Finding Date / Created Date",
-      "Deadline / Revised End Date / End Date",
-      "Status",
-    ],
-    preprocessingSteps: [
-      "deadline_date dihitung saat upload (lihat chart Aging Profile).",
-      "aging_days dihitung saat upload dari finding_date.",
-      "status dinormalisasi (Closed jika teks mengandung 'closed' atau 'verified').",
-    ],
-    calculationNotes: [
-      "Backend mengembalikan days_remaining dinamis saat request:",
-      "- Jika status != 'Closed': days_remaining = (deadline_date - today).days",
-      "- Jika status == 'Closed': days_remaining = 0",
-      "Frontend mengelompokkan warna bucket berdasarkan days_remaining (+ pengecekan akhir kuartal untuk '>60 Days').",
-    ],
-    filterNotes: [
-      "Query params filter sudah diproses oleh endpoint ini: start_date, end_date, status_filter, directorate_filter.",
+      "Di dashboard saat ini, filter yang ditampilkan untuk chart ini hanya tanggal (start_date & end_date).",
+      "Namun endpoint tetap mendukung status_filter dan directorate_filter bila digunakan dari klien lain.",
+      "Klik bar membuka drill-down /api/v1/analytics/directorate-details?directorate=<name>&bucket=<all|lt30|30-60|gt60> (+ start_date & end_date bila dipilih).",
     ],
   },
   {
@@ -112,7 +92,10 @@ export const CHART_DOCS: ChartDoc[] = [
     title: "PIC Workload Snapshot", 
     subtitle: "Top PIC berdasarkan temuan open, plus deadline terdekat.",
     relatedComponent: "PicWorkloadChart",
-    apiEndpoints: ["GET /api/v1/analytics/pic-workload"],
+    apiEndpoints: [
+      "GET /api/v1/analytics/pic-workload",
+      "GET /api/v1/analytics/pic-details (drill-down modal)",
+    ],
     excelSheet: SHEET_NAME,
     excelColumns: [
       "PIC Auditee 1..4",
@@ -137,33 +120,13 @@ export const CHART_DOCS: ChartDoc[] = [
     ],
     filterNotes: [
       "Query params filter sudah diproses oleh endpoint ini: start_date, end_date, status_filter, directorate_filter.",
-    ],
-  },
-  {
-    slug: "momentum-opened",
-    title: "Momentum (Opened per Month)",
-    subtitle: "Tren jumlah temuan yang dibuka per bulan (tanpa garis Closed).",
-    relatedComponent: "TrendsAreaChart",
-    apiEndpoints: ["GET /api/v1/analytics/trends"],
-    excelSheet: SHEET_NAME,
-    excelColumns: ["Finding Date / Created Date"],
-    preprocessingSteps: [
-      "finding_date diparse dari Excel (dayfirst=True) lalu disimpan di DB.",
-      "Backend membuat bucket bulanan dengan DATE_FORMAT(finding_date, '%Y-%m-01').",
-    ],
-    calculationNotes: [
-      "opened per bulan = COUNT(*) per period berdasarkan finding_date.",
-      "Backend juga menghitung closed per bulan berdasarkan updated_at untuk status Closed, tetapi UI chart saat ini hanya menampilkan opened.",
-    ],
-    filterNotes: [
-      "Query params filter sudah diproses oleh endpoint ini: start_date, end_date, status_filter, directorate_filter.",
-      "Catatan: untuk series 'Closed' (walau tidak ditampilkan di UI), filter tanggal diterapkan pada updated_at.",
+      "Klik bar PIC membuka drill-down /api/v1/analytics/pic-details?pic=<name> (+ filter yang sama).",
     ],
   },
   {
     slug: "root-cause",
     title: "Root Cause (Breakdown)",
-    subtitle: "Distribusi kategori penyebab/klasifikasi temuan.",
+    subtitle: "Distribusi kategori penyebab/klasifikasi temuan (dashboard saat ini menampilkan Recommendation Categories).",
     relatedComponent: "RootCauseBreakdown",
     apiEndpoints: ["GET /api/v1/analytics/root-causes"],
     excelSheet: SHEET_NAME,
@@ -175,7 +138,7 @@ export const CHART_DOCS: ChartDoc[] = [
     preprocessingSteps: [
       "Kolom teks di-trim dan null diisi string kosong.",
       "Di API, bucket kosong akan diperlakukan sebagai 'Unspecified'.",
-      "Frontend saat ini menampilkan section 'Recommendation Categories'.",
+      "Frontend dashboard saat ini menampilkan section 'Recommendation Categories' (section lain tetap tersedia dari API).",
     ],
     calculationNotes: [
       "Aggregation = GROUP BY bucket, COUNT(*) sebagai total.",

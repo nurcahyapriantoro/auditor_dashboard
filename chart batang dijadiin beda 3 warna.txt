@@ -1,0 +1,13 @@
+chart batang dijadiin beda 3 warna SUDAH
+dan Ketika dihover muncul popup 30 daysnya berapa, 60 daysnya berapa dan lain lain SUDAH
+
+pic workload dibuat title y disebelah NamanyaSUDAH
+data di aging load directorate ganti jadi remaining days SUDAH
+data aging days dihapus
+
+<30 = Immediated (icon email)SUDAH
+30 - 60 = PlannedSUDAH
+60> = MonitoredSUDAH
+
+kolom mata = details SUDAH
+kolom actions SUDAH

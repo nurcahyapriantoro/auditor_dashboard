@@ -1,74 +1,145 @@
 # ACC Backend (FastAPI)
 
-FastAPI backend for Audit Command Center. Handles Excel/CSV uploads, data cleaning with Pandas, and MySQL upsert, plus stats and listings.
+Backend FastAPI untuk Audit Monitoring Center.
+- Upload dataset Excel → normalisasi + perhitungan kolom turunan → simpan ke MySQL
+- Menyediakan endpoint dashboard, tabel findings, drill-down analytics, audit log, dan notifications
 
-## Environment
-Create `.env` in `backend/` (you can start from `backend/.env.example`):
-```
-MYSQL_USER=root
-MYSQL_PASSWORD=yourpassword
+## Prasyarat
+- Python 3.11+
+- MySQL 8.x
+
+## Environment Variables
+Buat file `.env` (boleh di root repo atau di `backend/`). Backend akan memuat `.env` terdekat.
+
+### 1) Database (wajib)
+```ini
+MYSQL_USER=audit
+MYSQL_PASSWORD=secure-password
 MYSQL_HOST=127.0.0.1
 MYSQL_PORT=3306
 MYSQL_DB=audit_db
+```
 
-# (Optional) Admin authentication
-# - Leave ACC_AUTH_ENABLED=false to keep the API open (default for local dev)
-# - Set ACC_AUTH_ENABLED=true to require login for all /api/v1/* endpoints (except /api/v1/auth/*)
+### 2) CORS & Host (disarankan)
+```ini
+# Comma-separated origins. Harus cocok dengan origin frontend.
+ACC_FRONTEND_ORIGINS=http://localhost:3000
+
+# Trusted hosts untuk request Host header.
+ACC_ALLOWED_HOSTS=localhost,127.0.0.1
+```
+
+### 3) Upload & Cache (opsional)
+```ini
+# Limit maksimum upload di backend (MB). Default 25.
+ACC_MAX_UPLOAD_MB=25
+
+# Redis opsional untuk cache /api/v1/metrics
+REDIS_URL=redis://localhost:6379/0
+```
+
+### 4) Auth admin (opsional)
+Jika diaktifkan, semua `/api/v1/*` (kecuali `/api/v1/auth/*`) butuh cookie JWT.
+```ini
 ACC_AUTH_ENABLED=false
 
-# REQUIRED when ACC_AUTH_ENABLED=true
+# Wajib jika ACC_AUTH_ENABLED=true
 ACC_JWT_SECRET=change-me-to-a-long-random-string
 ACC_ADMIN_USERNAME=admin
 
-# Prefer hashed password (bcrypt). Generate a hash with:
-#   python -c "from passlib.context import CryptContext; print(CryptContext(schemes=['bcrypt']).hash('YourPasswordHere'))"
-ACC_ADMIN_PASSWORD_HASH=
-
-# Simple aliases supported for convenience:
-USERNAME=admin
-PASSWORD=YourPasswordHere
+# Pilih salah satu:
+ACC_ADMIN_PASSWORD=YourPasswordHere
+# atau (bcrypt hash)
+ACC_ADMIN_PASSWORD_HASH=$2b$12$...
 
 # Cookie settings
+ACC_AUTH_COOKIE_NAME=acc_admin_token
 ACC_COOKIE_SECURE=false
 ACC_COOKIE_SAMESITE=lax
 
-# CORS (comma-separated). Should match your frontend origin.
-ACC_FRONTEND_ORIGINS=http://localhost:3000
+# Token TTL (menit). Default 720 (12 jam)
+ACC_TOKEN_TTL_MINUTES=720
 ```
 
-## Setup
+Generate bcrypt hash (opsional):
+```powershell
+python -c "from passlib.context import CryptContext; print(CryptContext(schemes=['bcrypt']).hash('YourPasswordHere'))"
+```
+
+### 5) Docs & Rate limit (opsional)
+```ini
+ACC_DISABLE_DOCS=false
+ACC_RATE_LIMIT_ENABLED=true
+ACC_RATE_LOGIN_PER_MIN=10
+ACC_RATE_UPLOAD_PER_MIN=5
+```
+
+## Setup & Run (Windows)
 ```powershell
 cd e:\Cahyo\AuditorDashboard\backend
 python -m venv .venv
-.\.venv\Scripts\Activate.ps1
+\.\.venv\Scripts\Activate.ps1
 python -m pip install --upgrade pip
 pip install -r requirements.txt
+uvicorn main:app --reload --host 0.0.0.0 --port 8000
 ```
 
-Initialize DB schema (optional; you can also run `init.sql` in MySQL):
+Catatan: tabel DB dibuat otomatis saat startup (`Base.metadata.create_all`). Jika butuh, bisa juga menjalankan:
 ```powershell
 python create_tables.py
 ```
 
-## Run API
-```powershell
-uvicorn main:app --reload
-```
+## Upload Dataset (aturan aktual)
+- Endpoint: `POST /api/v1/upload` (multipart form-data `file`)
+- File **wajib `.xlsx`**
+- Nama sheet **wajib**: `Ideagen Internal Audit export d`
+- Perilaku: setelah file berhasil diparse & divalidasi, backend akan:
+	- menghapus `audit_findings` (dan best-effort menghapus `audit_finding_logs` + `notifications`), lalu
+	- insert semua baris hasil normalisasi
 
-## Endpoints
-- `POST /api/v1/upload`: form-data `file` (.xlsx/.csv). Cleans data and replaces the dataset (deletes existing findings, then inserts the uploaded file).
-- `GET /api/v1/stats`: totals, completion rate, high-risk overdue counts, and open high-risk totals.
-- `GET /api/v1/findings`: pagination with `page`, `limit`, optional `search`, `directorate_filter`.
+Kolom penting yang dibaca/diolah (akan di-normalize dari header Excel):
+- Finding Code / Unique Reference
+- Finding Date / Created Date
+- Deadline / Revised End Date / End Date
+- Status
+- Directorate (boleh kosong; dapat di-infer dari PIC)
+- PIC Auditee 1..4 + Status Progress PIC 1..4 + tanggal-tanggal PIC
 
-## Expected Columns in Upload
-Excel/CSV headers mapped:
-- Finding Code -> finding_code
-- Directorate -> directorate
-- PIC Name -> pic_name
-- Issue Title -> issue_title
-- Description -> description
-- Assignment Name -> assignment_name
-- Risk Level -> risk_level (Low|Medium|High)
-- Status -> status (Open|Closed)
-- Finding Date -> finding_date (YYYY-MM-DD)
-- Deadline -> deadline_date (YYYY-MM-DD)
+Kolom turunan yang dihitung saat upload:
+- `deadline_date` (maks kandidat deadline)
+- `remaining_days` (relatif akhir kuartal saat upload)
+- `aging_days` (relatif hari ini saat upload; Closed jadi 0)
+- `risk_level` (Low/Medium/High dari aging_days)
+- `pic_details` (list JSON per PIC)
+
+## Endpoint Utama
+Swagger biasanya tersedia di `http://localhost:8000/docs`.
+
+### Health & Auth
+- `GET /health`
+- `POST /api/v1/auth/login`
+- `POST /api/v1/auth/logout`
+- `GET /api/v1/auth/me`
+
+### Dashboard & Findings
+- `GET /api/v1/stats`
+- `GET /api/v1/findings`
+	- Query: `page`, `limit`, `search`, `directorate_filter`, `status_filter`, `risk_filter`, `origin_filter`, `company_filter`, `assignment_name_filter`, `assignment_period_filter`, `function_filter`, `pic_filter`, `start_date`, `end_date`
+- `PATCH /api/v1/findings/{finding_code}`
+	- Menulis audit log + (jika status/deadline berubah) membuat notification
+	- `remaining_days` akan dihitung ulang relatif akhir kuartal *saat update*
+- `GET /api/v1/findings/filter-options`
+- `GET /api/v1/findings/{finding_code}/logs`
+
+### Charts & Drill-down
+- `GET /api/v1/metrics` (dapat cache Redis)
+- `GET /api/v1/analytics/aging-profile-details`
+- `GET /api/v1/analytics/directorate-performance`
+- `GET /api/v1/analytics/directorate-details`
+- `GET /api/v1/analytics/pic-workload`
+- `GET /api/v1/analytics/pic-details`
+- `GET /api/v1/analytics/root-causes`
+
+### Lainnya
+- `GET /api/v1/notifications`
+- `POST /api/v1/notifications/{notification_id}/read`
