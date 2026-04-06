@@ -6,6 +6,17 @@ Platform monitoring temuan audit berbasis:
 
 Fokus sistem ini adalah *single-source dataset*: setiap kali upload, data temuan yang lama akan di-reset lalu diganti dengan dataset terbaru.
 
+## Deskripsi Umum (Portofolio)
+Auditor Dashboard adalah web app untuk memonitor temuan audit secara end-to-end—mulai dari upload dataset Excel, normalisasi & perhitungan metrik (aging, deadline, risk level), penyimpanan ke MySQL, hingga visualisasi dashboard interaktif dan drill-down ke detail temuan. Backend dibangun dengan FastAPI untuk menyediakan API upload, pencarian findings, analytics/metrics, serta audit trail saat data diperbarui. Frontend Next.js menyajikan dashboard, tabel findings dengan filter & export, chart guide, dan autentikasi opsional berbasis cookie JWT.
+
+Keputusan desain utamanya adalah *single-source dataset*: setiap upload menggantikan dataset sebelumnya sehingga angka dashboard dan tabel selalu konsisten dengan sumber terbaru dan mudah direkonsiliasi.
+
+**Highlight**
+- Ingestion dataset Excel terstandar (validasi format + normalisasi header)
+- Dashboard chart interaktif dengan drill-down (directorate, aging bucket, PIC, root cause)
+- Koreksi data temuan via update endpoint + audit log + notifications
+- Arsitektur 3-tier sederhana (Next.js ↔ FastAPI ↔ MySQL) yang mudah dioperasikan
+
 ## Arsitektur Singkat
 1. User upload dataset Excel di UI → backend `/api/v1/upload`
 2. Backend melakukan normalisasi (header detection, trimming, infer directorate, hitung deadline/aging/remaining, pic_details)
