@@ -135,3 +135,14 @@ Detail paling akurat ada di Swagger, tapi gambaran cepat:
 - 413 (file too large): naikkan `ACC_MAX_UPLOAD_MB` di backend atau kecilkan file.
 - CORS/cookie tidak jalan: pastikan `ACC_FRONTEND_ORIGINS` berisi origin frontend (contoh `http://localhost:3000`) dan frontend fetch menggunakan `credentials: 'include'`.
 
+
+
+---
+
+<div align="center">
+
+[![Made by CocoTech](https://img.shields.io/badge/Made%20by-CocoTech%20Studio-7C3AED?style=flat-square&logo=vercel&logoColor=white)](https://cocotech.studio)
+
+*Built with passion · [cocotech.studio](https://cocotech.studio)*
+
+</div>
